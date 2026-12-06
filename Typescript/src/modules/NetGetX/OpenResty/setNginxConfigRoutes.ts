@@ -12,6 +12,9 @@ import {
 import { MKCERT_CERT_PATH, MKCERT_KEY_PATH } from '../Domains/SSL/mkcert/mkcert.ts';
 import { getDomainMapPath } from '../../../runtime/domainMap.ts';
 import { readReportedApps } from '../../../runtime/appRegistry.ts';
+import { doorDenyRules } from './doorDenyRules.ts';
+
+export { doorDenyRules } from './doorDenyRules.ts';
 
 /**
  * Generate the content for netget_app.conf (app routes) with concrete paths.
@@ -143,6 +146,8 @@ function getAppFrontendDistLocations(): string {
 
 export function getNetgetAppConfContent(layout: OpenRestyLayout = detectOpenRestyLayout()): string {
   const xConfig = getNetgetDataDir();
+  // At server level, right after server_name, in EVERY server block below (doorDenyRules.ts says why).
+  const doorDeny = doorDenyRules('    ');
   const netgetCliBin = resolveNetgetCliBinPath();
   const frontend = resolveMainServerFrontendConfig();
   const isDevFrontend = frontend.mode === 'dev';
@@ -1617,6 +1622,7 @@ server {
     listen 443 ssl;
     listen [::]:443 ssl;
     server_name ${serverNamesFor(domain, registered)};
+${doorDeny}
     client_max_body_size 500M;
     ssl_certificate     ${certPath};
     ssl_certificate_key ${keyPath};
@@ -1664,6 +1670,7 @@ ${domainLocations}
 server {
 ${listenLines}
     server_name ${machineHostnameLower};
+${doorDeny}
     client_max_body_size 500M;
 ${sslDirectives}${forceHttpsRedirect}
     set $NETGET_DATA_DIR ${xConfig};
@@ -1703,6 +1710,7 @@ ${meshGatewayErrorLocation}
 server {
 ${listenLines}
     server_name ~^(?<nrp_handle>[^.]+)\\.${machineHostnameRegex}$;
+${doorDeny}
     client_max_body_size 500M;
 ${sslDirectives}${forceHttpsRedirect}
     set $NETGET_DATA_DIR ${xConfig};
@@ -1742,6 +1750,7 @@ server {
     listen 80;
     listen [::]:80;
     server_name *.localhost;
+${doorDeny}
     client_max_body_size 500M;
     allow 127.0.0.1;
     allow ::1;
@@ -1812,6 +1821,7 @@ ${listenLines}
     # just redundant. localhost/127.0.0.1 are the only loopback admin
     # entries left; neither needs any resolution mechanism to work.
     server_name localhost 127.0.0.1${extraServerNames ? ' ' + extraServerNames : ''};
+${doorDeny}
     client_max_body_size 500M;
 ${sslDirectives}
     set $NETGET_DATA_DIR ${xConfig};

@@ -8,6 +8,7 @@ import { handlePermission } from '../../utils/handlePermissions.ts';
 import { getNetgetDataDir } from '../../../utils/netgetPaths.js';
 import { detectOpenRestyLayout, type OpenRestyLayout } from './platformDetect.ts';
 import { MKCERT_CERT_PATH, MKCERT_KEY_PATH } from '../Domains/SSL/mkcert/mkcert.ts';
+import { doorDenyRules } from './doorDenyRules.ts';
 
 /**
  * Builds the nginx.conf content for the detected platform layout.
@@ -15,6 +16,10 @@ import { MKCERT_CERT_PATH, MKCERT_KEY_PATH } from '../Domains/SSL/mkcert/mkcert.
  */
 export function buildNginxConfigContent(layout: OpenRestyLayout = detectOpenRestyLayout()): string {
     const xConfig = getNetgetDataDir();
+    // The default servers get the same door deny rules as every netget_app.conf block (doorDenyRules.ts): the 443 one
+    // proxies a domain-map route of type server/proxy to its target -- `app:<name>` resolves to the app's registered
+    // port, which for a monad IS the monad -- so a domain pointed at a monad would otherwise reach its control routes.
+    const doorDeny = doorDenyRules('        ');
     const sslCertPath = MKCERT_CERT_PATH;
     const sslKeyPath  = MKCERT_KEY_PATH;
     const sqliteDatabasePath = path.join(xConfig, 'domains.db');
@@ -230,6 +235,7 @@ http {
         listen 80 default_server;
         listen [::]:80 default_server;
         server_name _;
+${doorDeny}
 
         root ${xConfig}/html;
 
@@ -291,6 +297,7 @@ ${landingAssetLocations}
         listen 443 ssl default_server;
         listen [::]:443 ssl default_server;
         server_name _;
+${doorDeny}
 
         ssl_certificate     ${sslCertPath};
         ssl_certificate_key ${sslKeyPath};

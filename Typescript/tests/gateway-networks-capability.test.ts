@@ -42,6 +42,7 @@
 // the real file in the repo) with CONFIG_DIR redirected to the test's own
 // isolated dataDir -- so add/update/delete are now verified against real
 // on-disk state, not just the HTTP response code.
+import { confinedArgs } from './helpers/confinedOpenResty.ts';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -160,13 +161,13 @@ assert.notEqual(substitutedNetworksDb, realNetworksDb, 'the substitution actuall
 fs.writeFileSync(path.join(prefix, 'lua', 'lib', 'networks_db.lua'), substitutedNetworksDb);
 
 let nginx: import('node:child_process').ChildProcess | null = null;
-const stopNginx = () => { try { execFileSync(openrestyBin, ['-p', prefix, '-c', path.join(prefix, 'conf', 'nginx.conf'), '-s', 'stop'], { stdio: 'ignore' }); } catch { } nginx?.kill(); nginx = null; };
+const stopNginx = () => { try { execFileSync(openrestyBin, [...confinedArgs(prefix, path.join(prefix, 'conf', 'nginx.conf')), '-s', 'stop'], { stdio: 'ignore' }); } catch { } nginx?.kill(); nginx = null; };
 const startNginx = async () => {
   const full = { ...process.env, NETGET_DATA_DIR: dataDir };
-  const t = spawn(openrestyBin, ['-t', '-p', prefix, '-c', path.join(prefix, 'conf', 'nginx.conf')], { env: full });
+  const t = spawn(openrestyBin, ['-t', ...confinedArgs(prefix, path.join(prefix, 'conf', 'nginx.conf'))], { env: full });
   let out = ''; t.stderr.on('data', (d) => { out += d; }); t.stdout.on('data', (d) => { out += d; });
   assert.equal(await new Promise((r) => t.on('close', r)), 0, `openresty -t failed:\n${out}`);
-  nginx = spawn(openrestyBin, ['-p', prefix, '-c', path.join(prefix, 'conf', 'nginx.conf')], { env: full, stdio: 'ignore' });
+  nginx = spawn(openrestyBin, [...confinedArgs(prefix, path.join(prefix, 'conf', 'nginx.conf'))], { env: full, stdio: 'ignore' });
   const listening = (port: number) => new Promise<boolean>((r) => { const c = net.connect(port, '127.0.0.1', () => { c.destroy(); r(true); }); c.on('error', () => r(false)); });
   for (let i = 0; i < 50; i += 1) {
     if (await listening(HTTP_PORT)) { await new Promise((r) => setTimeout(r, 200)); return; }

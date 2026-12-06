@@ -16,6 +16,7 @@ import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
+import { confinedArgs } from './confinedOpenResty.ts';
 
 export interface DisposableOpenResty {
   dir: string;
@@ -111,14 +112,14 @@ export async function startDisposableOpenResty(options: {
   fs.writeFileSync(path.join(dir, 'mime.types'), 'types { text/html html htm; text/css css; application/javascript js mjs; application/json json; image/svg+xml svg; text/plain txt; font/woff2 woff2; image/png png; }\n');
 
   const pid = path.join(dir, 'nginx.pid');
-  const args = ['-p', dir, '-c', confPath, '-g', `pid ${pid};`];
+  const args = confinedArgs(dir, confPath, '-g', `pid ${pid};`);
   try {
     execFileSync(openresty, ['-t', ...args], { stdio: 'pipe' });
   } catch (e: any) {
     const why = String(e?.stderr ?? e?.message ?? e).split('\n').filter((l) => /emerg|error|failed/i.test(l)).slice(0, 4).join(' | ');
     throw new Error(`the generated configuration does not pass nginx -t (kept at ${dir}): ${why}`);
   }
-  const child: ChildProcess = spawn(openresty, ['-p', dir, '-c', confPath, '-g', `pid ${pid}; daemon off;`], { stdio: 'ignore', env: { ...process.env } });
+  const child: ChildProcess = spawn(openresty, confinedArgs(dir, confPath, '-g', `pid ${pid}; daemon off;`), { stdio: 'ignore', env: { ...process.env } });
 
   const listening = (port: number) => new Promise<boolean>((r) => { const c = net.connect(port, '127.0.0.1', () => { c.destroy(); r(true); }); c.on('error', () => r(false)); });
   for (let i = 0; i < 80 && !(await listening(httpPort)); i += 1) await new Promise((r) => setTimeout(r, 100));
@@ -126,7 +127,7 @@ export async function startDisposableOpenResty(options: {
 
   const stop = async () => {
     if (child.exitCode === null) {
-      try { execFileSync(openresty, ['-p', dir, '-c', confPath, '-g', `pid ${pid};`, '-s', 'quit'], { stdio: 'ignore' }); } catch { /* not running */ }
+      try { execFileSync(openresty, confinedArgs(dir, confPath, '-g', `pid ${pid};`, '-s', 'quit'), { stdio: 'ignore' }); } catch { /* not running */ }
       await new Promise<void>((resolve) => {
         const t = setTimeout(() => { try { child.kill('SIGKILL'); } catch { /* gone */ } resolve(); }, 6000);
         child.once('exit', () => { clearTimeout(t); resolve(); });

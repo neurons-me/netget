@@ -1,3 +1,4 @@
+import { confinedArgs } from './helpers/confinedOpenResty.ts';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -105,7 +106,7 @@ conf = conf
 const confPath = path.join(tmp, 'nginx.conf');
 fs.writeFileSync(confPath, conf);
 fs.writeFileSync(path.join(tmp, 'mime.types'), 'types { text/html html htm; text/css css; application/javascript js; text/plain txt; }\n');
-const gArgs = ['-p', tmp, '-c', confPath, '-g', `pid ${path.join(tmp, 'nginx.pid')};`];
+const gArgs = confinedArgs(tmp, confPath, '-g', `pid ${path.join(tmp, 'nginx.pid')};`);
 execFileSync(openrestyBin, ['-t', ...gArgs], { stdio: 'pipe' });
 const nginx = spawn(openrestyBin, [...gArgs.slice(0, -1), `pid ${path.join(tmp, 'nginx.pid')}; daemon off;`], { stdio: 'ignore', env: { ...process.env, NETGET_DATA_DIR: dataDir } });
 const up = () => new Promise<boolean>((r) => { const c = net.connect(p443, '127.0.0.1', () => { c.destroy(); r(true); }); c.on('error', () => r(false)); });

@@ -13,6 +13,7 @@
 //   [4] doors: a connection of a door that points at `app:<name>` follows the policy the APP declared (no policy =
 //       loopback-only; disabled = 404; allowLoopback=false = 403), never the policy of a monad of the same name, and a
 //       guest MONAD still has no connections.
+import { confinedArgs } from './helpers/confinedOpenResty.ts';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -85,13 +86,13 @@ fs.copyFileSync('/opt/homebrew/etc/openresty/mime.types', path.join(prefix, 'con
 fs.cpSync(path.join(netgetTsRoot, 'src/modules/NetGetX/OpenResty/lua'), path.join(prefix, 'lua'), { recursive: true });
 
 let nginx: import('node:child_process').ChildProcess | null = null;
-const stopNginx = () => { try { execFileSync(openrestyBin, ['-p', prefix, '-c', path.join(prefix, 'conf', 'nginx.conf'), '-s', 'stop'], { stdio: 'ignore' }); } catch { } nginx?.kill(); nginx = null; };
+const stopNginx = () => { try { execFileSync(openrestyBin, [...confinedArgs(prefix, path.join(prefix, 'conf', 'nginx.conf')), '-s', 'stop'], { stdio: 'ignore' }); } catch { } nginx?.kill(); nginx = null; };
 const startNginx = async () => {
   const full = { ...process.env, NETGET_DATA_DIR: dataDir };
-  const t = spawn(openrestyBin, ['-t', '-p', prefix, '-c', path.join(prefix, 'conf', 'nginx.conf')], { env: full });
+  const t = spawn(openrestyBin, ['-t', ...confinedArgs(prefix, path.join(prefix, 'conf', 'nginx.conf'))], { env: full });
   let out = ''; t.stderr.on('data', (d) => { out += d; }); t.stdout.on('data', (d) => { out += d; });
   assert.equal(await new Promise((r) => t.on('close', r)), 0, `openresty -t failed:\n${out}`);
-  nginx = spawn(openrestyBin, ['-p', prefix, '-c', path.join(prefix, 'conf', 'nginx.conf')], { env: full, stdio: 'ignore' });
+  nginx = spawn(openrestyBin, [...confinedArgs(prefix, path.join(prefix, 'conf', 'nginx.conf'))], { env: full, stdio: 'ignore' });
   const listening = (port: number) => new Promise<boolean>((r) => { const c = net.connect(port, '127.0.0.1', () => { c.destroy(); r(true); }); c.on('error', () => r(false)); });
   for (let i = 0; i < 50; i += 1) {
     if (await listening(HTTP_PORT)) { await new Promise((r) => setTimeout(r, 200)); return; }

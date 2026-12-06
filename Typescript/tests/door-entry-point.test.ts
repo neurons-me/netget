@@ -2,6 +2,7 @@
 // a failure nginx itself produces (nothing behind a proxy) gets the front end, with the status it had; everything
 // that is not a navigation keeps the plain error. Runs against a real disposable OpenResty built from the real
 // generator; skipped when OpenResty is not installed.
+import { confinedArgs } from './helpers/confinedOpenResty.ts';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -83,11 +84,11 @@ fs.copyFileSync('/opt/homebrew/etc/openresty/mime.types', path.join(prefix, 'con
 fs.cpSync(path.join(netgetTsRoot, 'src/modules/NetGetX/OpenResty/lua'), path.join(prefix, 'lua'), { recursive: true });
 
 const env = { ...process.env, NETGET_DATA_DIR: dataDir };
-const t = spawn(openrestyBin, ['-t', '-p', prefix, '-c', path.join(prefix, 'conf', 'nginx.conf')], { env });
+const t = spawn(openrestyBin, ['-t', ...confinedArgs(prefix, path.join(prefix, 'conf', 'nginx.conf'))], { env });
 let testOut = ''; t.stderr.on('data', (d) => { testOut += d; }); t.stdout.on('data', (d) => { testOut += d; });
 assert.equal(await new Promise((r) => t.on('close', r)), 0, `openresty -t failed:\n${testOut}`);
-const nginx = spawn(openrestyBin, ['-p', prefix, '-c', path.join(prefix, 'conf', 'nginx.conf')], { env, stdio: 'ignore' });
-const stop = () => { try { execFileSync(openrestyBin, ['-p', prefix, '-c', path.join(prefix, 'conf', 'nginx.conf'), '-s', 'stop'], { stdio: 'ignore' }); } catch { /* best effort */ } nginx.kill(); };
+const nginx = spawn(openrestyBin, [...confinedArgs(prefix, path.join(prefix, 'conf', 'nginx.conf'))], { env, stdio: 'ignore' });
+const stop = () => { try { execFileSync(openrestyBin, [...confinedArgs(prefix, path.join(prefix, 'conf', 'nginx.conf')), '-s', 'stop'], { stdio: 'ignore' }); } catch { /* best effort */ } nginx.kill(); };
 process.on('exit', stop);
 for (let i = 0; i < 60; i += 1) {
   const up = await new Promise<boolean>((r) => { const c = net.connect(HTTP_PORT, '127.0.0.1', () => { c.destroy(); r(true); }); c.on('error', () => r(false)); });

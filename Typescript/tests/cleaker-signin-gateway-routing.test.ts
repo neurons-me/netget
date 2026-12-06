@@ -35,6 +35,7 @@
 // use, which would silently test a different binder.ts than the one this
 // monorepo's GUI/monad actually ship. Same workaround monad/Typescript's own
 // signUpClaimFlow.test.ts already uses for the identical reason.
+import { confinedArgs } from './helpers/confinedOpenResty.ts';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import net from 'node:net';
@@ -162,17 +163,17 @@ fs.cpSync(path.join(netgetTsRoot, 'src/modules/NetGetX/OpenResty/lua'), path.joi
 
 let nginx: ReturnType<typeof spawn> | null = null;
 const stopNginx = () => {
-  try { execFileSync(openrestyBin, ['-p', prefix, '-c', path.join(prefix, 'conf', 'nginx.conf'), '-s', 'stop'], { stdio: 'ignore' }); } catch { /* best effort */ }
+  try { execFileSync(openrestyBin, [...confinedArgs(prefix, path.join(prefix, 'conf', 'nginx.conf')), '-s', 'stop'], { stdio: 'ignore' }); } catch { /* best effort */ }
   nginx?.kill();
 };
 const startNginx = async () => {
   const full = { ...process.env, NETGET_DATA_DIR: dataDir };
-  const t = spawn(openrestyBin, ['-t', '-p', prefix, '-c', path.join(prefix, 'conf', 'nginx.conf')], { env: full });
+  const t = spawn(openrestyBin, ['-t', ...confinedArgs(prefix, path.join(prefix, 'conf', 'nginx.conf'))], { env: full });
   let out = '';
   t.stderr.on('data', (d) => { out += d; });
   t.stdout.on('data', (d) => { out += d; });
   assert.equal(await new Promise((r) => t.on('close', r)), 0, `openresty -t failed:\n${out}`);
-  nginx = spawn(openrestyBin, ['-p', prefix, '-c', path.join(prefix, 'conf', 'nginx.conf')], { env: full, stdio: 'ignore' });
+  nginx = spawn(openrestyBin, [...confinedArgs(prefix, path.join(prefix, 'conf', 'nginx.conf'))], { env: full, stdio: 'ignore' });
   const listening = (port: number) => new Promise<boolean>((r) => {
     const c = net.connect(port, '127.0.0.1', () => { c.destroy(); r(true); });
     c.on('error', () => r(false));

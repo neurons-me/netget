@@ -1,3 +1,4 @@
+import { confinedArgs } from './helpers/confinedOpenResty.ts';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -158,8 +159,8 @@ ${meshError}
 }
 `);
 const confPath = path.join(prefix, 'conf', 'nginx.conf');
-execFileSync(openrestyBin, ['-t', '-p', prefix, '-c', confPath], { stdio: 'pipe' });
-const nginx = spawn(openrestyBin, ['-p', prefix, '-c', confPath, '-g', 'daemon off;'], { stdio: 'ignore', env: { ...process.env, NETGET_DATA_DIR: dataDir } });
+execFileSync(openrestyBin, ['-t', ...confinedArgs(prefix, confPath)], { stdio: 'pipe' });
+const nginx = spawn(openrestyBin, [...confinedArgs(prefix, confPath), '-g', 'daemon off;'], { stdio: 'ignore', env: { ...process.env, NETGET_DATA_DIR: dataDir } });
 const listening = () => new Promise<boolean>((r) => { const c = net.connect(nginxPort, '127.0.0.1', () => { c.destroy(); r(true); }); c.on('error', () => r(false)); });
 for (let i = 0; i < 60 && !(await listening()); i += 1) await new Promise((r) => setTimeout(r, 100));
 assert.ok(await listening(), 'the disposable OpenResty is up');

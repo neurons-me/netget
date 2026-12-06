@@ -1,3 +1,4 @@
+import { confinedArgs } from './helpers/confinedOpenResty.ts';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -72,8 +73,8 @@ ${maps[0]}
     }
 }
 `);
-execFileSync(openrestyBin, ['-t', '-p', prefix, '-c', path.join(prefix, 'conf', 'nginx.conf')], { stdio: 'ignore' });
-const nginx = spawn(openrestyBin, ['-p', prefix, '-c', path.join(prefix, 'conf', 'nginx.conf'), '-g', 'daemon off;'], { stdio: 'ignore' });
+execFileSync(openrestyBin, ['-t', ...confinedArgs(prefix, path.join(prefix, 'conf', 'nginx.conf'))], { stdio: 'ignore' });
+const nginx = spawn(openrestyBin, [...confinedArgs(prefix, path.join(prefix, 'conf', 'nginx.conf')), '-g', 'daemon off;'], { stdio: 'ignore' });
 const listening = () => new Promise<boolean>((r) => { const c = net.connect(nginxPort, '127.0.0.1', () => { c.destroy(); r(true); }); c.on('error', () => r(false)); });
 for (let i = 0; i < 50 && !(await listening()); i += 1) await new Promise((r) => setTimeout(r, 100));
 

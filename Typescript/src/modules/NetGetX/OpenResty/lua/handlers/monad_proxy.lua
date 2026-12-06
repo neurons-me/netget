@@ -48,13 +48,14 @@ local function read_domain_map()
   return type(decoded) == "table" and decoded or nil
 end
 
-local function spawn_monad(entry, name)
-  local cmd = tostring(entry.cmd or "")
-  if cmd == "" then return false end
-  local home = os.getenv("HOME") or ""
-  local cwd  = tostring(entry.cwd or home):gsub("^~", home)
-  local log  = runtimeDir .. "/" .. name .. ".spawn.log"
-  local full = string.format("cd %s && %s >> %s 2>&1 &", cwd, cmd, log)
+-- Only ever called after spawner.may_spawn() said yes (see below). The shell line quotes cwd and the log path
+-- (lib/monad_spawn.lua); a cwd that cannot be quoted safely is refused, not run.
+local function spawn_monad(spawner, entry, name)
+  local full, why = spawner.spawn_command(entry, name, os.getenv("HOME") or "", runtimeDir)
+  if not full then
+    ngx.log(ngx.WARN, "monad_proxy: catalog entry ", name, " not started: ", why)
+    return false
+  end
   local h = io.popen(full)
   if h then h:close() end
   return true
@@ -143,13 +144,14 @@ local function exposure_allows_request(app)
   return false, ngx.HTTP_FORBIDDEN
 end
 
-local function find_monad(name)
+-- include_stale: also an app whose registration expired (its last known policy, used to decide a spawn).
+local function find_monad(name, include_stale)
   local wanted = normalize_token(ngx.unescape_uri(name or ""))
   if wanted == "" then return nil end
 
   local registry = read_registry()
   for _, app in pairs(registry.apps or {}) do
-    if is_monad_app(app) and is_fresh(app) then
+    if is_monad_app(app) and (include_stale or is_fresh(app)) then
       local monad_name = app_monad_name(app)
       local app_id = normalize_token(app.id)
       if monad_name == wanted or app_id == wanted then
@@ -181,7 +183,10 @@ end
 
 -- ── Name-based routing with catalog auto-start ────────────────────────────────
 -- Name is the stable identity. Port is just transport.
--- If the monad isn't live, check the catalog and spawn it, then wait up to 8s.
+-- If the monad isn't live, check the catalog and spawn it, then wait up to 8s -- but only for a request that may
+-- cause a spawn (lib/monad_spawn.lua): a loopback peer (ngx.var.remote_addr, never a forwarded header), after the
+-- gates of the app's last known registration (exposure, guest trust). Anyone else gets the same 503/404 as before,
+-- and nothing is started. If the library is missing nothing is started either (fail closed).
 
 local wanted = normalize_token(ngx.var.monad_proxy_name)
 local app = find_monad(wanted)
@@ -189,9 +194,25 @@ local app = find_monad(wanted)
 if not app then
   local catalog = read_catalog()
   local entry   = catalog[wanted]
+  local spawned = false
 
   if entry and entry.autoStart ~= false then
-    spawn_monad(entry, wanted)
+    local okspawn, spawner = pcall(require, "lib.monad_spawn")
+    if not okspawn then
+      ngx.log(ngx.ERR, "monad_proxy: lib.monad_spawn missing, catalog entry ", wanted, " not started")
+    else
+      local tail = ngx.var.monad_proxy_tail
+      if not tail or tail == "" then tail = "/" end
+      local may, why = spawner.may_spawn(entry, ngx.var.remote_addr, find_monad(wanted, true), tail)
+      if not may then
+        ngx.log(ngx.INFO, "monad_proxy: catalog entry ", wanted, " not started for ", tostring(ngx.var.remote_addr), ": ", why)
+      else
+        spawned = spawn_monad(spawner, entry, wanted)
+      end
+    end
+  end
+
+  if spawned then
     for _ = 1, 16 do
       ngx.sleep(0.5)
       app = find_monad(wanted)
@@ -215,7 +236,8 @@ if not app then
       error   = entry and "monad_starting" or "monad_not_found",
       name    = wanted,
       message = entry
-        and ("Monad '" .. wanted .. "' is starting — retry in a moment.")
+        and (spawned and ("Monad '" .. wanted .. "' is starting — retry in a moment.")
+             or ("Monad '" .. wanted .. "' is not running."))
         or  ("Monad '" .. wanted .. "' is not registered. "
              .. "Add it to monad-catalog.json to enable auto-start."),
     }))

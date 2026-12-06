@@ -28,6 +28,7 @@ import { resolveSurface } from "../../../../kernel/topologyResolver.ts";
 import { loadOrCreateXConfig } from "../../../../modules/NetGetX/config/xConfig.ts";
 import { GatewayClaimsManager } from "../../../../modules/NetGetX/Auth/GatewayClaimsManager.ts";
 import { resolveAdminSession } from "../../../../modules/NetGetX/Auth/adminSession.ts";
+import { internalHeaders } from "../../../../gateway/internalToken.ts";
 import { upsertReportedApp } from "../../../../runtime/appRegistry.ts";
 import { getNetgetDataDir } from "../../../../utils/netgetPaths.js";
 import { buildGatewayIdentityResponse, arrivalOf, localIPv4 } from "../../../../modules/NetGetX/Auth/gatewayIdentityResponse.ts";
@@ -286,7 +287,28 @@ router.post("/explain", async (req, res) => {
     }
 });
 
+// The monad answers /inspect (the whole kernel's inspection) only to its own internal callers (monad.ai
+// handlers/explainHandler.ts). This route is the panel's way in: it asks for an admin session with gateway:read --
+// the same verified bearer /logs asks for, never a header a caller could set -- and then calls the monad server-side
+// with the internal token (gateway/internalToken.ts). The token never reaches the browser.
 router.post("/inspect", async (req, res) => {
+    const authHeader = String(req.header('Authorization') || '');
+    const token = authHeader.startsWith('Bearer ') ? authHeader.slice('Bearer '.length).trim() : '';
+    if (!token) {
+        return res.status(401).json({ ok: false, error: 'SESSION_TOKEN_REQUIRED' });
+    }
+    let session = null;
+    try {
+        session = await resolveAdminSession(token);
+    } catch {
+        session = null;
+    }
+    if (!session) {
+        return res.status(401).json({ ok: false, error: 'SESSION_INVALID_OR_EXPIRED' });
+    }
+    if (!Array.isArray(session.scopes) || !session.scopes.includes('gateway:read')) {
+        return res.status(403).json({ ok: false, error: 'CAPABILITY_DENIED', required: 'gateway:read' });
+    }
     try {
         const origin = await getNetgetMonadOrigin();
         const upstream = await fetch(`${origin}/inspect`, {
@@ -294,6 +316,7 @@ router.post("/inspect", async (req, res) => {
             headers: {
                 "content-type": "application/json",
                 "x-forwarded-host": getGatewayRootNamespace(),
+                ...internalHeaders(),
             },
             body: JSON.stringify(req.body || {}),
         });

@@ -6,6 +6,7 @@ import 'this.gui/style.css';
 import './styles.css';
 import App from './App.jsx';
 import ComingSoonGate from './components/ComingSoonGate.jsx';
+import { sessionFor } from './utils/gateways.js';
 
 // Tab title reflects whichever hostname actually loaded this page
 // (127.0.0.1, localhost, local.netget, ...) instead of a fixed
@@ -59,9 +60,12 @@ const me = {
     return payload.explanation;
   },
   execute: async (path, args) => {
+    // /inspect is an admin read: it carries this panel's own local admin session (utils/gateways.js).
+    let token = null;
+    try { token = sessionFor(window.localStorage, { local: true }); } catch { token = null; }
     const res = await fetch('/inspect', {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
       body: JSON.stringify({ path, ...args }),
     });
     const payload = await res.json();

@@ -186,6 +186,17 @@ try {
   assert.deepEqual(Object.keys(publicRow).sort(), ['domain', 'tlsConfigured', 'type'].sort(), 'the anonymous view is the allow-list');
   assert.equal((await listed(bearer(readerToken)))[0].target, '127.0.0.1:4000', 'a read-only admin reads the configuration');
   assert.equal((await listed(bearer(ownerToken)))[0].target, '127.0.0.1:4000');
+
+  // /inspect (2026-12-04): the monad answers it only to its internal callers; the panel reaches it through this route,
+  // which asks for an admin session with gateway:read and calls the monad server-side with the internal token.
+  assert.equal((await be.send('POST', '/inspect', {})).status, 401, 'anonymous /inspect is refused');
+  assert.equal((await be.send('POST', '/inspect', {}, { ...forged })).status, 401, 'forged identity headers open nothing');
+  assert.equal((await be.send('POST', '/inspect', {}, bearer('not-a-session'))).status, 401, 'a bogus bearer is refused');
+  const inspected = await be.send('POST', '/inspect', {}, bearer(readerToken));
+  const inspectedBody = (await inspected.json().catch(() => null)) as any;
+  assert.equal(inspected.status, 200, `an admin with gateway:read inspects: ${JSON.stringify(inspectedBody)?.slice(0, 300)}`);
+  assert.ok(inspectedBody?.inspection, 'the monad answered the backend (internal token accepted)');
+  assert.ok(!JSON.stringify(inspectedBody).includes(String(process.env.MONAD_INTERNAL_TOKEN || 'no-token-in-env')), 'the internal token is not echoed');
   const denied = await add(bearer(readerToken), { domain: 'bob.test', type: 'server', target: '127.0.0.1:4001' });
   assert.equal(denied.status, 403);
   const deniedBody: any = await denied.json();

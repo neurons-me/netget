@@ -1595,7 +1595,9 @@ ${proxyHeaders}
 ${vendorLocations}
 ${namespaceAssetLocations}
     location / {
-        if ($request_method = OPTIONS) { return 204; }
+        # No OPTIONS short-circuit here: a preflight goes to the monad like any other request, and the monad's own CORS
+        # answers it. A bare "return 204" (no Access-Control-* headers) made every cross-origin call a browser makes to a
+        # namespace fail its preflight (a claim from another site ended as NETWORK_ERROR), while the monad allows it.
         set $surface_proxy_target "";
         ${meshIdentityVar}
         rewrite_by_lua_file lua/handlers/surface_proxy.lua;
@@ -1683,7 +1685,9 @@ ${appFrontendModeLocation}
 ${appMeshLocations}
 ${appFrontendDistLocations}
     location / {
-        if ($request_method = OPTIONS) { return 204; }
+        # No OPTIONS short-circuit here: a preflight goes to the monad like any other request, and the monad's own CORS
+        # answers it. A bare "return 204" (no Access-Control-* headers) made every cross-origin call a browser makes to a
+        # namespace fail its preflight (a claim from another site ended as NETWORK_ERROR), while the monad allows it.
         set $surface_proxy_target "";
         ${meshIdentityVar}
         rewrite_by_lua_file lua/handlers/surface_proxy.lua;
@@ -1721,7 +1725,9 @@ ${vendorLocations}
 ${namespaceAssetLocations}
 
     location / {
-        if ($request_method = OPTIONS) { return 204; }
+        # No OPTIONS short-circuit here: a preflight goes to the monad like any other request, and the monad's own CORS
+        # answers it. A bare "return 204" (no Access-Control-* headers) made every cross-origin call a browser makes to a
+        # namespace fail its preflight (a claim from another site ended as NETWORK_ERROR), while the monad allows it.
         set $surface_proxy_target "";
         ${meshIdentityVar}
         rewrite_by_lua_file lua/handlers/surface_proxy.lua;
@@ -1764,7 +1770,9 @@ ${vendorLocations}
 ${namespaceAssetLocations}
 
     location / {
-        if ($request_method = OPTIONS) { return 204; }
+        # No OPTIONS short-circuit here: a preflight goes to the monad like any other request, and the monad's own CORS
+        # answers it. A bare "return 204" (no Access-Control-* headers) made every cross-origin call a browser makes to a
+        # namespace fail its preflight (a claim from another site ended as NETWORK_ERROR), while the monad allows it.
         set $surface_proxy_target "";
         ${meshIdentityVar}
         rewrite_by_lua_file lua/handlers/surface_proxy.lua;

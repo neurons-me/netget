@@ -363,7 +363,11 @@ router.all(/^\/apps\/netget(\/.*)?$/, async (req, res) => {
     try {
         const origin = await getNetgetMonadOrigin();
         const tail = req.params[0] || "";
-        const upstream = await fetch(`${origin}${tail}`, {
+        // The query goes with the path (cleaker.me/apps/netget/?limit=1 asks the monad for one block, not 5000:
+        // without it the root read answered ~3 MB). req.params[0] is the path only.
+        const at = req.originalUrl.indexOf("?");
+        const search = at >= 0 ? req.originalUrl.slice(at) : "";
+        const upstream = await fetch(`${origin}${tail}${search}`, {
             method: req.method,
             headers: {
                 "content-type": req.headers["content-type"] || "application/json",

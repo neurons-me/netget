@@ -141,6 +141,23 @@ try {
   assert.ok((await nrp.json()).target?.nrp?.includes('gateway-test.me'));
   const explain = await post('/explain', { path: 'nothing.here' });
   assert.ok(explain.status < 500, `monad /explain answered ${explain.status}`);
+
+  // /apps/netget/<path> reaches this monad WITH its query (2026-12-11: cleaker.me/apps/netget/?limit=1 answered all
+  // 4968 blocks, ~3 MB, because the passthrough forwarded the path only). The origin is the listening port here; at
+  // mount time the module only knew port 0.
+  process.env.NETGET_MONAD_ORIGIN = origin;
+  const json = async (p: string) => (await fetch(`${origin}${p}`, { headers: { accept: 'application/json' } })).json();
+  const all = await json('/');
+  assert.ok(all.count > 1, `the root read needs more than one block for this check (got ${all.count})`);
+  const viaAll = await json('/apps/netget/');
+  assert.equal(viaAll.count, all.count, 'no query: the same full read');
+  const viaOne = await json('/apps/netget/?limit=1');
+  assert.equal(viaOne.count, 1, '?limit=1 reaches the monad');
+  const viaNobody = await json('/apps/netget/?identityHash=nobody');
+  assert.equal(viaNobody.count, (await json('/?identityHash=nobody')).count, 'other parameters reach it too');
+  assert.ok(viaNobody.count < all.count);
+  const viaBlocks = await json('/apps/netget/blocks?limit=2');
+  assert.equal(viaBlocks.count ?? viaBlocks.blocks?.length, Math.min(2, all.count), 'a sub-path keeps its query');
 } finally {
   await new Promise((resolve) => server.close(resolve));
   fs.rmSync(tmp, { recursive: true, force: true });

@@ -7,13 +7,15 @@
     "esModuleInterop": true,
     "allowJs": true,
     "checkJs": false,
-    "declaration": true,
+    "declaration": false,
     "rootDir": "src",
     "outDir": "dist",
     "strict": false,
     "noImplicitAny": false,
     "skipLibCheck": true,
-    "forceConsistentCasingInFileNames": true
+    "forceConsistentCasingInFileNames": true,
+    "allowImportingTsExtensions": true,
+    "noEmit": true
   },
   "include": ["src/**/*"],
   "exclude": ["node_modules"]

@@ -608,7 +608,7 @@ export async function commitSignedClaim(
     // bootstrap call go out at all if that can't be confirmed (no "try
     // anyway, let the remote reject it" fallback here).
     const ownSurface = await verifyOwnMonadSurface(surface.url);
-    if (!ownSurface.ok) {
+    if (ownSurface.ok === false) {
       return { ok: false, message: `Could not verify the target surface before authorizing this gateway's bootstrap: ${ownSurface.reason}` };
     }
     const authIssued = issueInstallationAuthorization({
@@ -621,7 +621,7 @@ export async function commitSignedClaim(
       // outlive the setup ceremony that's supposed to have produced it.
       expiresAt: record.expiresAt,
     });
-    if (!authIssued.ok) {
+    if (authIssued.ok === false) {
       return { ok: false, message: `Could not authorize this installation's first bootstrap (${authIssued.error}).` };
     }
 

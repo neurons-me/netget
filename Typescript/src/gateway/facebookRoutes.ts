@@ -21,7 +21,7 @@ import {
 
 export type FacebookRouterOptions = {
   readAppIdFromTree?: NamespaceMetaAppIdReader;
-  fetch?: (input: string, init?: { method?: string }) => Promise<Response>;
+  fetch?: (input: string, init?: { method?: string }) => Promise<globalThis.Response>;
   now?: () => number;
   allowRedirects?: string[];
 };
@@ -73,7 +73,7 @@ export function createFacebookRouter(options: FacebookRouterOptions = {}) {
 
   router.get(FACEBOOK_APP_PATH, async (_req, res) => {
     const payload = await publicFacebookAppPayload(readAppIdFromTree);
-    if (!payload.ok) return res.status(payload.status).json({ ok: false, message: payload.message });
+    if (payload.ok === false) return res.status(payload.status).json({ ok: false, message: payload.message });
     return res.status(200).json({ ok: true, appId: payload.appId });
   });
   router.all(FACEBOOK_APP_PATH, (_req, res) => {
@@ -83,7 +83,7 @@ export function createFacebookRouter(options: FacebookRouterOptions = {}) {
 
   router.post(FACEBOOK_EXCHANGE_PATH, async (req, res) => {
     const parsed = parseFacebookExchangeBody(req.body);
-    if (!parsed.ok) return res.status(parsed.status).json({ ok: false, message: parsed.message });
+    if (parsed.ok === false) return res.status(parsed.status).json({ ok: false, message: parsed.message });
     if (!isAllowedFacebookRedirect(parsed.redirectUri, allowlist())) {
       return res.status(400).json({ ok: false, message: 'This sign-in expired or did not match. Try again.' });
     }
@@ -95,7 +95,7 @@ export function createFacebookRouter(options: FacebookRouterOptions = {}) {
       fetch: options.fetch,
       readAppIdFromTree,
     });
-    if (!result.ok) return res.status(result.status).json({ ok: false, message: result.message });
+    if (result.ok === false) return res.status(result.status).json({ ok: false, message: result.message });
     return res.status(200).json({ ok: true, token: result.token, expires: result.expires });
   });
   router.all(FACEBOOK_EXCHANGE_PATH, (_req, res) => {

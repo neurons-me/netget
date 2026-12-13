@@ -43,7 +43,7 @@ export async function refreshGatewayClaims(
 ): Promise<{ ok: true; summary: string[] } | { ok: false; error: string }> {
   const mgr = new GatewayClaimsManager(options.gatewayId ?? cachedGatewayId(), { ledger: false });
   const result = await mgr.refreshFromGatewayAuthority(origin, { acceptOwnerChange: options.acceptOwnerChange });
-  if (!result.ok) return result;
+  if (result.ok === false) return { ok: false, error: result.error };
   const { snapshot, previous } = result;
   const owner = String(snapshot.owner || '');
   return {

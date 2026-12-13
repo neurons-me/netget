@@ -119,7 +119,7 @@ export function upsertReportedApp(payload: unknown): UpsertReportedAppResult {
                 : 'peer';
     if (app.trust !== 'guest') app.verified_at = now;
 
-    const existing = registry.apps[id] as (Record<string, unknown> | undefined);
+    const existing = registry.apps[id] as unknown as (Record<string, unknown> | undefined);
     if (existing?.frontendMode && !app.frontendMode) {
         app.frontendMode = existing.frontendMode;
     }

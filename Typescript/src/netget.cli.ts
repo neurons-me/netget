@@ -1013,7 +1013,7 @@ program
       const { resolveGatewayAuthorityOrigin, refreshGatewayClaims } = await import('./modules/NetGetX/Auth/gatewayClaimsRefresh.ts');
       const origin = await resolveGatewayAuthorityOrigin(opts.origin);
       const result = await refreshGatewayClaims(origin, { acceptOwnerChange: opts.acceptOwnerChange === true });
-      if (!result.ok) {
+      if (result.ok === false) {
         console.error(chalk.red(`\n  gateway-claims.json NOT changed: ${result.error}\n`));
         process.exit(1);
       }

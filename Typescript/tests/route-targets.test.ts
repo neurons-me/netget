@@ -6,7 +6,7 @@ const ok = (type: string, target: string, ctx = {}) => { const r = checkRouteTar
 const no = (type: string, target: string, code: string, ctx = {}) => { const r = checkRouteTarget(type, target, ctx); assert.equal(r.ok, false, `${type} ${target} should be refused`); assert.equal((r as any).code, code, `${type} ${target}: ${(r as any).reason}`); };
 
 // the destination kinds that are supported are declared
-assert.deepEqual(DESTINATION_KINDS.map((k) => k.kind).sort(), ['app', 'proxy', 'server', 'static']);
+assert.deepEqual(DESTINATION_KINDS.map((k) => k.kind).sort(), ['app', 'proxy', 'redirect', 'server', 'static']);
 
 // static: an absolute folder
 assert.equal(ok('static', '/Users/yo/sitio/dist').kind, 'static');

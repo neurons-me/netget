@@ -3,35 +3,217 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Not on this gateway · netget</title>
+    <title>Claim this domain · netget</title>
+    <link rel="stylesheet" href="/ns-assets/material-symbols.css" />
     <style>
-      /* One page for every gateway screen (one tree): a plain message, and the person's QR from cleaker.js in the corner. */
+      /* The page before the GUI is up (or if it never comes): the same plain message, readable on its own. */
       :root { color-scheme: light dark; --bg: #f4f6f7; --fg: #0f1720; --muted: #5b6b78; --line: rgba(15,23,32,.12); --accent: #0b7a75; }
       @media (prefers-color-scheme: dark) { :root { --bg: #0d1214; --fg: #e8eded; --muted: #98a7b3; --line: rgba(232,237,237,.14); --accent: #4fd1c5; } }
-      * { box-sizing: border-box; }
-      body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: var(--bg); color: var(--fg);
-        font: 15px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
-      main { width: min(36rem, 100%); padding: 2rem 1.25rem; }
-      .eyebrow { font-size: .72rem; letter-spacing: .14em; text-transform: uppercase; color: var(--muted); margin: 0 0 .35rem; }
-      h1 { font-size: 1.35rem; margin: 0 0 .75rem; font-weight: 650; }
-      p { margin: .4rem 0; color: var(--muted); }
-      code { font-family: ui-monospace, Menlo, monospace; color: var(--fg); overflow-wrap: anywhere; }
-      .actions { margin-top: 1rem; display: flex; gap: .5rem; flex-wrap: wrap; }
-      .button { display: inline-block; padding: .45rem .9rem; border: 1px solid var(--line); border-radius: 8px; color: var(--accent);
-        text-decoration: none; font-weight: 600; background: transparent; }
-      .button-secondary { color: var(--fg); }
+      html, body, #root { height: 100%; }
+      body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+      .plain { min-height: 100%; display: grid; place-items: center; }
+      .plain main { width: min(36rem, 100%); padding: 2rem 1.25rem; }
+      .plain .eyebrow { font-size: .72rem; letter-spacing: .14em; text-transform: uppercase; color: var(--muted); margin: 0 0 .35rem; }
+      .plain h1 { font-size: 1.35rem; margin: 0 0 .75rem; font-weight: 650; }
+      .plain p { margin: .4rem 0; color: var(--muted); }
+      .plain dl { display: grid; grid-template-columns: max-content 1fr; gap: .15rem .9rem; margin: 1rem 0; font-size: .85rem; }
+      .plain dt { color: var(--muted); }
+      .plain dd { margin: 0; }
+      .plain .actions { margin-top: 1rem; display: flex; gap: .5rem; flex-wrap: wrap; align-items: center; }
+      .plain button { font: inherit; padding: .45rem .9rem; border: 1px solid var(--line); border-radius: 8px; color: var(--accent);
+        background: transparent; font-weight: 600; cursor: pointer; }
+      .plain button:disabled { opacity: .5; cursor: default; }
+      .plain input { font: inherit; padding: .4rem .6rem; border: 1px solid var(--line); border-radius: 8px; background: transparent; color: var(--fg); min-width: 16rem; }
+      .plain .error { color: #c0392b; }
+      code { font-family: ui-monospace, Menlo, monospace; overflow-wrap: anywhere; }
     </style>
+    <script>window.__THIS_GUI_DISABLE_AUTOBOOT__ = true;</script>
   </head>
   <body data-netget-state="unknown-host">
-    <!-- Served as-is by the main conf's default server (index.html and NetgetErrorCodeHandler.html in its root) for a host
-         this gateway has no route for. Static: no placeholders, the host is read from the address. Same page as every
-         other gateway screen, with cleaker.js. -->
-    <main>
-      <p class="eyebrow">netget gateway</p>
-      <h1><code id="host"></code> is not on this gateway</h1>
-      <p>No route for this address here. If it is yours, point its DNS at this gateway and add it with <code>netget</code>.</p>
-    </main>
+    <!-- Served as-is by the main conf's default servers (:80 and :443) for a host that reached this gateway and has no
+         route: its DNS already points here, so the question is whose it is. Static: no placeholders; the host is the
+         address, and the rest comes from /.well-known/netget/domain (what this gateway received and knows about it).
+         Claiming is a signed .me write, never a request to this page: the person declares the host in their own node
+         (netget.domains), the root's owner approves exactly that declaration (netget.hosting, with its hash), and only
+         then does the gateway serve it and ask Let's Encrypt for its certificate (the ACME challenge is the proof that the
+         DNS points here). The gateway's own GUI (React + this.gui.umd.js from this same origin, /vendor and /ns-assets --
+         one copy, no CDN), GUI.Address for where you are, and the person's QR (GUI.CleakerMark) in their corner.
+         Without the GUI the plain message below is the page. -->
+    <div id="root">
+      <div class="plain">
+        <main>
+          <p class="eyebrow">netget gateway</p>
+          <h1><code id="host"></code> reaches this gateway</h1>
+          <p>Its DNS points here and no one serves it yet. If it is yours, sign in with your .me to claim it.</p>
+        </main>
+      </div>
+    </div>
     <script>document.getElementById('host').textContent = location.hostname;</script>
-    <script src="https://cdn.jsdelivr.net/npm/this.gui@4.4.3/dist/cleaker.js" integrity="sha384-Um9li/v82/OE78Ni3DZ+gk9nkZCMW+tKndOE0BshBDa0rzCUAetKCxkE1dvEDhMz" crossorigin="anonymous" data-corner="top-right"></script>
+    <script src="/vendor/react/react.production.min.js"></script>
+    <script src="/vendor/react-dom/react-dom.production.min.js"></script>
+    <script src="/ns-assets/this.gui.umd.js"></script>
+    <script>
+      (function () {
+        var GUI = window.GUI, React = window.React, ReactDOM = window.ReactDOM;
+        if (!GUI || !React || !ReactDOM || !GUI.Theme || !GUI.Address || !GUI.CleakerMark) return; // the plain page stays
+        var h = React.createElement;
+        var host = location.hostname.toLowerCase();
+        var key = host.replace(/\./g, '__DOT__');
+        var segments = location.pathname.split('/').filter(Boolean);
+        var LOCAL = /(^localhost$)|(\.localhost$)|(\.local$)|(^127\.)/;
+
+        // The same hash the generator checks (domainTree.ts domainConfigHash): sha256 over {type, target}, in that order.
+        function configHash(record) {
+          var canonical = JSON.stringify({ type: String(record.type || '').trim().toLowerCase(), target: String(record.target || '').trim() });
+          return crypto.subtle.digest('SHA-256', new TextEncoder().encode(canonical)).then(function (buf) {
+            return Array.prototype.map.call(new Uint8Array(buf), function (b) { return ('0' + b.toString(16)).slice(-2); }).join('');
+          });
+        }
+
+        function fetchStatus() {
+          return fetch('/.well-known/netget/domain', { headers: { accept: 'application/json' }, cache: 'no-store' })
+            .then(function (r) { return r.ok ? r.json() : null; })
+            .catch(function () { return null; });
+        }
+
+        function openSignIn() {
+          var el = document.querySelector('[data-gui-node-id="gateway.unknown-host.qr"]');
+          var target = el && (el.querySelector('button,[role="button"]') || el);
+          if (target) target.click();
+        }
+
+        // What this gateway received, said plainly: the proof that the DNS reaches here.
+        function Received(props) {
+          var r = props.status && props.status.received;
+          if (!r) return null;
+          return h('dl', { 'data-gui-node-id': 'gateway.unknown-host.received' },
+            h('dt', null, 'Host'), h('dd', null, h('code', null, r.host || host)),
+            h('dt', null, 'Over'), h('dd', null, h('code', null, String(r.scheme || '') + ' :' + String(r.port || ''))),
+            h('dt', null, 'From'), h('dd', null, h('code', null, String(r.from || ''))),
+            h('dt', null, 'Gateway'), h('dd', null, h('code', null, String(props.status.root || '—'))));
+        }
+
+        function Claim(props) {
+          var status = props.status, refresh = props.refresh;
+          var session = GUI.useOptionalSeedSession ? GUI.useOptionalSeedSession() : null;
+          var signedIn = !!(session && session.authenticated && session.session && session.session.signAndWrite);
+          var me = signedIn ? String(session.semanticNamespace || '') : '';
+          var isRoot = signedIn && status && status.root && me === String(status.root).toLowerCase();
+          var d = status && status.domain;
+          var t = React.useState('https://'), target = t[0], setTarget = t[1];
+          var b = React.useState(false), busy = b[0], setBusy = b[1];
+          var e = React.useState(''), error = e[0], setError = e[1];
+          var m = React.useState(''), done = m[0], setDone = m[1];
+
+          function run(work, message) {
+            setBusy(true); setError('');
+            work().then(function () { setDone(message); refresh(); })
+              .catch(function (err) { setError(err && err.message ? err.message : String(err)); })
+              .then(function () { setBusy(false); });
+          }
+
+          function declare() {
+            var record = { type: 'redirect', target: target.trim().replace(/\/+$/, '') };
+            if (!/^https:\/\/[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/.test(record.target)) { setError('Write a site address like https://example.com'); return; }
+            run(function () {
+              return session.session.signAndWrite('netget.domains.' + key, record).then(function () {
+                if (isRoot) return null; // the root's own entry is served as it is
+                return fetch('/.well-known/netget/domain/request', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ owner: me }) })
+                  .then(function (r) { if (!r.ok) throw new Error('Declared in your node, but this gateway could not record the request (' + r.status + ')'); });
+              });
+            }, isRoot ? 'Added to the gateway\'s own domains. It is served on the next sync.' : 'Declared in ' + me + '. Waiting for the gateway owner\'s approval.');
+          }
+
+          function approve() {
+            run(function () {
+              return configHash(d.record).then(function (hash) {
+                if (hash !== d.configHash) throw new Error('The declaration does not match its hash');
+                return session.session.signAndWrite('netget.hosting.' + key, { owner: d.owner, configHash: hash });
+              });
+            }, 'Approved. The gateway serves it and asks for its certificate on the next sync.');
+          }
+
+          var lines = [];
+          var actions = null;
+          if (done) {
+            lines.push(h('p', { key: 'done' }, done));
+          } else if (!d) {
+            lines.push(h('p', { key: 'none' }, 'Its DNS points here and no one serves it yet. If it is yours, claim it with your .me: you declare it in your own node, and the owner of this gateway approves it.'));
+            actions = !signedIn
+              ? h('button', { onClick: openSignIn, 'data-gui-node-id': 'gateway.unknown-host.claim' }, 'Claim this domain')
+              : h(React.Fragment, null,
+                  h('input', { value: target, onChange: function (ev) { setTarget(ev.target.value); }, 'aria-label': 'Send visitors to', placeholder: 'https://example.com' }),
+                  h('button', { onClick: declare, disabled: busy, 'data-gui-node-id': 'gateway.unknown-host.declare' }, 'Claim as ' + me));
+          } else if (d.state === 'declared') {
+            lines.push(h('p', { key: 'decl' }, 'Declared by ', h('code', null, d.owner), ': sends visitors to ', h('code', null, String(d.record && d.record.target || d.record && d.record.type)), '. ',
+              d.reason === 'CONFIG_CHANGED' ? 'It changed after it was approved, so it is not served until it is approved again.' : 'Waiting for the gateway owner\'s approval.'));
+            actions = isRoot
+              ? h('button', { onClick: approve, disabled: busy, 'data-gui-node-id': 'gateway.unknown-host.approve' }, 'Approve')
+              : (!signedIn ? h('button', { onClick: openSignIn }, 'Sign in') : null);
+          } else if (d.state === 'served') {
+            var a = d.acme;
+            lines.push(h('p', { key: 'served' }, 'Approved (', h('code', null, d.owner), '). ',
+              d.cert ? 'Its certificate is in place: refresh in a moment.' :
+              a && a.failures ? 'The certificate request failed ' + a.failures + ' time(s); it is retried later. Check that the DNS of ' + host + ' points here.' :
+              'Its certificate is being requested.'));
+          } else if (d.state === 'not-served') {
+            var why = { CONFIG_CHANGED: 'its declaration changed after it was approved, so it needs approval again',
+              NOT_DECLARED: 'the approval names a node that does not declare it', INVALID_RECORD: 'its declaration is not a valid route',
+              ROOT_DECLARES_IT: 'the gateway declares this name itself', WILDCARD_FROM_NODE: 'a node cannot declare a wildcard' }[d.reason] || d.reason;
+            lines.push(h('p', { key: 'ns' }, 'Not served: ', why, '.'));
+          }
+          if (error) lines.push(h('p', { key: 'err', className: 'error' }, error));
+          return h(React.Fragment, null, lines, actions ? h('div', { className: 'actions' }, actions) : null);
+        }
+
+        function Landing() {
+          var initial = GUI.readQrMePosition ? GUI.readQrMePosition(undefined, 'top-right') : 'top-right';
+          var c = React.useState(initial), corner = c[0], setCorner = c[1];
+          var s = React.useState(null), status = s[0], setStatus = s[1];
+          var top = corner.indexOf('top') === 0, right = corner.indexOf('right') > 0;
+          function moveTo(next) { if (GUI.writeQrMePosition) GUI.writeQrMePosition(next); setCorner(next); }
+          function refresh() { fetchStatus().then(setStatus); }
+          React.useEffect(refresh, []);
+
+          var root = status && status.root ? String(status.root).toLowerCase() : null;
+          var transport = status && status.transport ? String(status.transport) : root ? (LOCAL.test(root) ? 'http://' : 'https://') + root : null;
+
+          // Where you are: this host, then the path asked for (each part links to itself; the last is this page).
+          var parts = segments.map(function (seg, i) {
+            return { text: decodeURIComponent(seg), href: i < segments.length - 1 ? '/' + segments.slice(0, i + 1).join('/') : null };
+          });
+          var address = h(GUI.Address, { root: { text: host, href: '/', kind: 'host' }, parts: parts, title: location.href, 'data-gui-node-id': 'gateway.unknown-host.address' });
+          // The QR signs in to the gateway's namespace (this host has no monad of its own: that is the point).
+          var mark = h('span', { 'data-gui-node-id': 'gateway.unknown-host.qr', style: { display: 'contents' } },
+            h(GUI.CleakerMark, { corner: corner, onMoveTo: moveTo, slot: (top ? 'top' : 'bottom') + '.' + (right ? 'end' : 'start'), namespace: root || undefined }));
+
+          var bar = function (atTop) {
+            return h('div', { style: { position: 'fixed', left: 0, right: 0, height: 48, padding: '0 8px', display: 'flex', alignItems: 'center',
+              justifyContent: 'space-between', gap: 8, zIndex: 2, top: atTop ? 0 : 'auto', bottom: atTop ? 'auto' : 0,
+              flexDirection: right ? 'row' : 'row-reverse' } },
+              atTop ? h('div', { style: { minWidth: 0, overflow: 'hidden', padding: '0 8px' } }, address) : h('div'),
+              (atTop === top) ? mark : null);
+          };
+
+          var page = h('div', { 'data-gui-node-id': 'gateway.unknown-host', style: { height: '100%', boxSizing: 'border-box', padding: '48px 0' } },
+            bar(true),
+            top ? null : bar(false),
+            h('div', { className: 'plain' },
+              h('main', null,
+                h('p', { className: 'eyebrow' }, 'netget gateway'),
+                h('h1', null, h('code', null, host), ' reaches this gateway'),
+                h(Claim, { status: status, refresh: refresh }),
+                h(Received, { status: status }))));
+
+          var inner = transport && GUI.SeedSessionProvider
+            ? h(GUI.SeedSessionProvider, { transportOrigin: transport, sessionBackend: 'cleaker' }, page)
+            : page;
+          return h(GUI.Theme, null, inner);
+        }
+
+        try { ReactDOM.createRoot(document.getElementById('root')).render(h(Landing)); }
+        catch (e) { /* the plain page stays */ }
+      })();
+    </script>
   </body>
 </html>

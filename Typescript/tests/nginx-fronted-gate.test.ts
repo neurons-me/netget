@@ -78,7 +78,7 @@ try {
   assert.ok(!/netget-nginxsync/.test(loaded), 'no leftover test directory in the loaded configuration');
   const named = new Set<string>();
   for (const m of loaded.matchAll(/["' ;=](\/(?:Users|var\/folders|private\/var|tmp)\/[^"'\s;]+)/g)) named.add(m[1].replace(/[),]+$/, ''));
-  const mayBeMissing = (p: string) => /\/runtime\/(domain-map\.json|domain-map\.version|apps\.json)$|\/domains\.db$|\/(html|certs)(\/|$)|\.pem$|\/NetgetErrorCodeHandler\.html$/.test(p);
+  const mayBeMissing = (p: string) => /\/runtime\/(domain-map\.json|domain-map\.version|apps\.json|domain-status\.json|domain-requests\.json)$|\/domains\.db$|\/(html|certs)(\/|$)|\.pem$|\/NetgetErrorCodeHandler\.html$/.test(p);
   // `?` is a Lua search pattern (lua_package_path), not a file
   const missing = [...named].filter((p) => !p.includes('?') && !fs.existsSync(p) && !mayBeMissing(p) && !p.startsWith(ng!.dir));
   assert.deepEqual(missing, [], `every absolute path the loaded configuration names exists: ${missing.join(', ')}`);

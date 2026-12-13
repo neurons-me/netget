@@ -8,9 +8,11 @@ import { checkDoorConnections, type DoorConnection } from './doorConnections.js'
 import { registeredMonadPorts } from './doorConnectionPorts.js';
 import { checkRouteTarget } from './routeTargets.js';
 import { installationRoots, isValidDomainPattern, appNameOfTarget, type AuthorizedRoot } from './authorizedRoots.js';
+import { letsEncryptLiveRoot } from './letsEncryptPaths.js';
+import { readDomainTree, readDeclaredRequests, type DomainTreeView, type DeclaredDomain } from './domainTree.js';
 
 export interface DomainRoute {
-    type: 'proxy' | 'server' | 'static';
+    type: 'proxy' | 'server' | 'static' | 'redirect';
     target?: string;
     protocol?: 'http' | 'https';
     root?: string;
@@ -53,12 +55,118 @@ export async function ensureLocalNetgetSeed(): Promise<void> {
     return;
 }
 
-// Projects the .me kernel domain store into a minimal JSON routing table for OpenResty.
+/** The tree as this gateway's monad holds it (domainTree.ts), read with the machine's own credential. */
+async function readTreeFromMonad(): Promise<DomainTreeView> {
+    const { root, read } = await monadTreeReader();
+    return readDomainTree(root, read);
+}
+
+/** The certificate a domain of the tree has on this machine (the tree never carries cert paths: they are not the
+ *  owner's to declare). */
+function certOnDisk(domain: string): { cert: string; key: string } | null {
+    const live = path.join(letsEncryptLiveRoot(), domain);
+    const cert = path.join(live, 'fullchain.pem');
+    const key = path.join(live, 'privkey.pem');
+    return fs.existsSync(cert) && fs.existsSync(key) ? { cert, key } : null;
+}
+
+/** The tree reader for this gateway's monad (the machine's own credential). */
+async function monadTreeReader() {
+    const { getNetgetMonadOrigin, getGatewayRootNamespace } = await import('../kernel/netgetMonadProcess.js');
+    const { readFromMonad } = await import('../kernel/monadHttpClient.js');
+    const origin = await getNetgetMonadOrigin();
+    return { root: getGatewayRootNamespace(), read: async (namespace: string, p: string) => (await readFromMonad(origin, namespace, p)).value };
+}
+
+/** The requests the landing recorded, checked against the nodes that declared them. A failure here never stops the map. */
+async function readDeclaredFromMonad(served: ReadonlySet<string>): Promise<DeclaredDomain[]> {
+    let requests: Record<string, { owner?: unknown; at?: unknown }> = {};
+    try { requests = JSON.parse(fs.readFileSync(path.join(getNetgetDataDir(), 'runtime', 'domain-requests.json'), 'utf8')) ?? {}; } catch { return []; }
+    try {
+        const { root, read } = await monadTreeReader();
+        return await readDeclaredRequests(root, read, requests, served);
+    } catch { return []; }
+}
+
+export function getDomainStatusPath(): string {
+    return path.join(getNetgetDataDir(), 'runtime', 'domain-status.json');
+}
+
+function readAcmeAttempts(): Record<string, unknown> {
+    try { return JSON.parse(fs.readFileSync(path.join(getNetgetDataDir(), 'runtime', 'acme-attempts.json'), 'utf8')) ?? {}; } catch { return {}; }
+}
+
+/**
+ * What the landing shows for a host (served by the main conf at /.well-known/netget/domain, for the host asked for
+ * only): served (from the root, or a node the root approved) with its certificate and ACME attempts; declared and
+ * waiting for the root's approval; or not served and why. Public by design: it says nothing the DNS and the tree do not.
+ */
+function writeDomainStatus(root: string, tree: DomainTreeView, declared: DeclaredDomain[], certs: (d: string) => boolean): void {
+    const acme = readAcmeAttempts() as Record<string, any>;
+    const domains: Record<string, unknown> = {};
+    for (const n of tree.notServed) domains[n.domain] = { state: 'not-served', owner: n.owner ?? null, reason: n.reason };
+    // A declaration waiting for approval; when the tree also refused it (it changed after its approval), the reason stays.
+    for (const d of declared) {
+        const refused = tree.notServed.find((n) => n.domain === d.domain);
+        domains[d.domain] = { state: 'declared', owner: d.owner, record: d.record, configHash: d.configHash, requestedAt: d.requestedAt ?? null, ...(refused ? { reason: refused.reason } : {}) };
+    }
+    for (const d of tree.served) {
+        const a = acme[d.domain];
+        domains[d.domain] = {
+            state: 'served', source: d.source, owner: d.owner, type: d.type, cert: certs(d.domain),
+            ...(a ? { acme: { failures: a.failures ?? 0, lastAt: a.lastAt ?? null, lastError: a.lastError ?? null } } : {}),
+        };
+    }
+    const transport = String(process.env.NETGET_PUBLIC_MONAD_ORIGIN || '').trim() || null;
+    const file = getDomainStatusPath();
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    const tmp = `${file}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify({ root, transport, updatedAt: Date.now(), domains }, null, 2));
+    fs.renameSync(tmp, file);
+}
+
+export interface GenerateDomainMapOptions {
+    /** Where the tree comes from (tests). Default: this gateway's monad. */
+    readTree?: () => Promise<DomainTreeView>;
+    /** The legacy store's rows (tests). Default: kernel/domainStore.ts getDomains(). */
+    readLegacy?: () => Promise<any[]>;
+    /** Write a map with no domains even when the current one has some. */
+    allowEmpty?: boolean;
+    /** The landing's checked requests (tests). Default: runtime/domain-requests.json checked against the monad. */
+    readDeclared?: (served: ReadonlySet<string>) => Promise<DeclaredDomain[]>;
+    /** The root namespace for the status (tests). Default: this gateway's root. */
+    root?: string;
+}
+
+// Projects the domains this gateway serves into a minimal JSON routing table for OpenResty: the tree (domainTree.ts:
+// the root's own domains and the ones it approved), then, during the transition, the legacy store for names the tree
+// does not have. A read that fails throws BEFORE anything is written, so the router keeps the map it has; a tree that
+// answers with nothing at all, while the current map has domains, is not applied unless asked (allowEmpty): that is far
+// more often a lost index than an operator who removed everything. A tree that says why a domain is not served is applied.
 // Uses atomic write (tmp → rename) so Lua never reads a partially-written file.
 // Bumps the version file after the JSON is in place — this is what triggers hot-reload.
-export async function generateDomainMap(): Promise<string> {
-    const { getDomains } = await import('../kernel/domainStore.js');
-    const rows = await getDomains();
+export async function generateDomainMap(options: GenerateDomainMapOptions = {}): Promise<string> {
+    const tree = await (options.readTree ?? readTreeFromMonad)();
+    const legacy = await (options.readLegacy ?? (async () => (await import('../kernel/domainStore.js')).getDomains()))();
+    for (const n of tree.notServed) console.warn(`[domain-map] ${n.domain}: not served (${n.reason}${n.detail ? `: ${n.detail}` : ''})`);
+    const fromTree = new Set(tree.served.map((d) => d.domain));
+    try {
+        const declared = await (options.readDeclared ?? readDeclaredFromMonad)(fromTree);
+        const root = options.root ?? (await import('../kernel/netgetMonadProcess.js')).getGatewayRootNamespace();
+        writeDomainStatus(root, tree, declared, (d) => certOnDisk(d) !== null);
+    } catch (e) {
+        console.warn(`[domain-map] domain status not written: ${e instanceof Error ? e.message : String(e)}`);
+    }
+    const rows: any[] = [
+        ...tree.served.map((d) => {
+            const disk = certOnDisk(d.domain);
+            return {
+                domain: d.domain, type: d.type, target: d.target, connections: d.connections, identity: d.identity,
+                ...(disk ? { sslCertificate: disk.cert, sslCertificateKey: disk.key } : {}),
+            };
+        }),
+        ...legacy.filter((r) => r?.domain && !fromTree.has(String(r.domain).toLowerCase())),
+    ];
     const domains: Record<string, DomainRoute> = {};
 
     for (const row of rows) {
@@ -76,6 +184,7 @@ export async function generateDomainMap(): Promise<string> {
         const type: DomainRoute['type'] =
             row.type === 'static' ? 'static'
             : row.type === 'server' ? 'server'
+            : row.type === 'redirect' ? 'redirect'
             : 'proxy';
 
         const ssl: DomainRoute['ssl'] =
@@ -101,6 +210,9 @@ export async function generateDomainMap(): Promise<string> {
         if (type === 'static') {
             if (!row.target) continue;
             route.root = row.target ?? undefined;
+        } else if (type === 'redirect') {
+            if (!row.target) continue;
+            route.target = row.target;
         } else if (type === 'server') {
             if (!row.target) continue;
             route.target = row.target ?? undefined;
@@ -112,7 +224,7 @@ export async function generateDomainMap(): Promise<string> {
 
         // A static folder has nothing to carve out of; a dynamic route may carry connections. A list that fails any
         // rule is not projected at all (a partial list would silently change which path goes where).
-        if (type !== 'static' && Array.isArray(row.connections) && row.connections.length > 0) {
+        if (type !== 'static' && type !== 'redirect' && Array.isArray(row.connections) && row.connections.length > 0) {
             const checked = checkDoorConnections(row.connections, registeredMonadPorts());
             if (checked.ok) route.connections = checked.connections;
         }
@@ -123,6 +235,20 @@ export async function generateDomainMap(): Promise<string> {
         if (key.startsWith('*.') && row.identity && appNameOfTarget(row.target)) route.identity = row.identity;
 
         domains[key] = route;
+    }
+
+    const outPathCheck = getDomainMapPath();
+    // Only when the tree says nothing at all (no domain served, none refused with a reason): a tree that names a domain
+    // and says why it is no longer served (CONFIG_CHANGED, ...) is an answer, and taking that domain away is the point.
+    const treeSaysNothing = tree.served.length === 0 && tree.notServed.length === 0;
+    if (!options.allowEmpty && treeSaysNothing && Object.keys(domains).length === 0 && fs.existsSync(outPathCheck)) {
+        try {
+            const current = JSON.parse(fs.readFileSync(outPathCheck, 'utf8'));
+            if (current?.domains && Object.keys(current.domains).length > 0) {
+                console.warn('[domain-map] the new map would have no domains: the current one is kept');
+                return outPathCheck;
+            }
+        } catch { /* an unreadable current map is replaced */ }
     }
 
     const map: DomainMap = {
@@ -182,4 +308,36 @@ export function reloadNginx(): void {
         const r = spawnSync(bin, ['-s', 'reload'], { encoding: 'utf8' });
         if (!r.error && r.status === 0) return;
     }
+}
+
+export interface SyncDomainsOptions {
+    /** Ask the CA for a domain's certificate (HTTP-01 over the webroot). Omitted: no ACME (only the map and the status). */
+    provision?: (domain: string) => Promise<{ ok: boolean; message: string }>;
+    /** True when this machine already holds a usable certificate. Default: the certificate files exist on disk. */
+    hasCert?: (domain: string) => boolean;
+    now?: () => number;
+    /** Overrides for tests (see GenerateDomainMapOptions). */
+    readTree?: () => Promise<DomainTreeView>;
+    readLegacy?: () => Promise<any[]>;
+}
+
+/**
+ * One pass of the gateway over the tree: read it once; ask for the certificates the served domains lack (domainAcme.ts:
+ * only served domains, with backoff after a failure); then write the routing table and the landing's status. This is
+ * the only way anything here reaches the CA, and `netget domains-sync` is this function.
+ */
+export async function syncDomainsFromTree(options: SyncDomainsOptions = {}) {
+    const tree = await (options.readTree ?? readTreeFromMonad)();
+    let acme: unknown = 'skipped';
+    if (options.provision) {
+        const { provisionTreeCerts } = await import('./domainAcme.js');
+        acme = await provisionTreeCerts(tree.served, {
+            hasCert: options.hasCert ?? ((d) => certOnDisk(d) !== null),
+            provision: options.provision,
+            attemptsPath: path.join(getNetgetDataDir(), 'runtime', 'acme-attempts.json'),
+            ...(options.now ? { now: options.now } : {}),
+        });
+    }
+    await generateDomainMap({ readTree: async () => tree, ...(options.readLegacy ? { readLegacy: options.readLegacy } : {}) });
+    return { tree, acme };
 }

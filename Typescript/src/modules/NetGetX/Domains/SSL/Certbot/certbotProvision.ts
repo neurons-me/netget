@@ -28,13 +28,7 @@ import { detectOpenRestyLayout, getWorkerUsername } from '../../../OpenResty/pla
 
 // Overridable for tests; matches the env var setNginxConfigRoutes.ts already
 // reads for the same purpose.
-function getLetsEncryptLiveRoot(): string {
-    return process.env.NETGET_LETSENCRYPT_LIVE_DIR || '/etc/letsencrypt/live';
-}
-
-function getLetsEncryptArchiveRoot(): string {
-    return process.env.NETGET_LETSENCRYPT_ARCHIVE_DIR || '/etc/letsencrypt/archive';
-}
+import { certbotDir, letsEncryptLiveRoot as getLetsEncryptLiveRoot, letsEncryptArchiveRoot as getLetsEncryptArchiveRoot } from '../../../../../runtime/letsEncryptPaths.js';
 
 export function getLetsEncryptLiveDir(domain: string): string {
     return path.join(getLetsEncryptLiveRoot(), domain);
@@ -146,6 +140,10 @@ export interface ProvisionOptions {
      * when `wildcard` is true; ignored otherwise (non-wildcard always uses
      * webroot/HTTP-01, unchanged from before this option existed). */
     dnsProvider?: DnsProvider;
+    /** Record the certificate paths in the legacy domain store (default true). A domain of the namespace tree passes
+     *  false: the tree never carries certificate paths (the generator reads them from disk), and a store record for it
+     *  would be a stray, partial row. */
+    store?: boolean;
 }
 
 /**
@@ -201,7 +199,16 @@ export async function provisionCert(
 
     args.push('--non-interactive', '--agree-tos', '-m', email, '--expand');
 
-    const r = spawnSync('sudo', ['certbot', ...args], { stdio: 'inherit' });
+    // NETGET_ACME_SERVER: the ACME directory to ask (Let's Encrypt staging, or a test CA such as Pebble); default: the
+    // real Let's Encrypt. NETGET_CERTBOT_DIR: certbot's own directories (see certbotDir). NETGET_CERTBOT_SUDO=0: run
+    // certbot as this user (only with directories this user can write).
+    const acmeServer = String(process.env.NETGET_ACME_SERVER || '').trim();
+    if (acmeServer) args.push('--server', acmeServer);
+    const dir = certbotDir();
+    if (dir) args.push('--config-dir', path.join(dir, 'config'), '--work-dir', path.join(dir, 'work'), '--logs-dir', path.join(dir, 'logs'));
+    const useSudo = process.env.NETGET_CERTBOT_SUDO !== '0';
+
+    const r = useSudo ? spawnSync('sudo', ['certbot', ...args], { stdio: 'inherit' }) : spawnSync('certbot', args, { stdio: 'inherit' });
     if (r.error || r.status !== 0) {
         return {
             ok: false,
@@ -216,9 +223,13 @@ export async function provisionCert(
         return { ok: false, message: `certbot succeeded but cert files not found at ${getLetsEncryptLiveDir(domain)}` };
     }
 
-    // Persist paths into the domain store → triggers domain-map hot-reload.
-    await updateSSLCertificatePaths(domain, certPath, keyPath);
-    console.log(chalk.green(`✓ Cert provisioned and domain-map updated for ${domain}`));
+    // Persist paths into the domain store → triggers domain-map hot-reload. (Not for a domain of the tree: see `store`.)
+    if (options.store !== false) {
+        await updateSSLCertificatePaths(domain, certPath, keyPath);
+        console.log(chalk.green(`✓ Cert provisioned and domain-map updated for ${domain}`));
+    } else {
+        console.log(chalk.green(`✓ Cert provisioned for ${domain}`));
+    }
 
     const aclResult = ensureCertReadableByGatewayWorker(domain);
     if (aclResult.ok) {
@@ -228,8 +239,8 @@ export async function provisionCert(
         console.log(chalk.gray(`  The gateway worker may not be able to read this cert until fixed manually.`));
     }
 
-    // Install deploy hook for auto-renewal.
-    await installRenewalHook(domain);
+    // Install deploy hook for auto-renewal (system certbot only: with its own directories there is no system hook dir).
+    if (!dir) await installRenewalHook(domain);
 
     return { ok: true, message: 'Certificate provisioned successfully.', certPath, keyPath };
 }

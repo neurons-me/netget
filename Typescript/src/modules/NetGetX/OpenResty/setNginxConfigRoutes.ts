@@ -13,6 +13,7 @@ import { MKCERT_CERT_PATH, MKCERT_KEY_PATH } from '../Domains/SSL/mkcert/mkcert.
 import { getDomainMapPath } from '../../../runtime/domainMap.ts';
 import { readReportedApps } from '../../../runtime/appRegistry.ts';
 import { doorDenyRules } from './doorDenyRules.ts';
+import { letsEncryptLiveRoot } from '../../../runtime/letsEncryptPaths.ts';
 
 export { doorDenyRules } from './doorDenyRules.ts';
 
@@ -1573,7 +1574,8 @@ ${proxyHeaders}
       if (fs.existsSync(mapPath)) {
         const map = JSON.parse(fs.readFileSync(mapPath, 'utf8'));
         domains = Object.keys(map.domains || {});
-        staticDomains = new Set(domains.filter((d) => map.domains[d]?.type === 'static'));
+        // A redirect is answered by the same default server as a static folder (it has no app behind it).
+        staticDomains = new Set(domains.filter((d) => map.domains[d]?.type === 'static' || map.domains[d]?.type === 'redirect'));
       }
     } catch { /* ignore */ }
 
@@ -1583,7 +1585,7 @@ ${proxyHeaders}
       // picks the certificate by SNI). The block below would send it to surface_proxy.lua, which answers only monads, so
       // the site would get "no content" instead of its files.
       if (staticDomains.has(domain)) return '';
-      const letsencryptLiveRoot = process.env.NETGET_LETSENCRYPT_LIVE_DIR || '/etc/letsencrypt/live';
+      const letsencryptLiveRoot = letsEncryptLiveRoot();
       const liveDir = path.join(letsencryptLiveRoot, domain);
       const certPath = path.join(liveDir, 'fullchain.pem');
       const keyPath = path.join(liveDir, 'privkey.pem');

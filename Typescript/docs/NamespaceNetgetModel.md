@@ -54,6 +54,27 @@ An entry (a domain or a path) grants no permission. It only places you at a poin
 
 `netget.site` is only a pointer to the internal netget at `cleaker.me/netget`.
 
+### The root's own entries come with the install (decided 2026-12-12)
+
+The domains the namespace itself is served on belong to the root and are administered by the root's owner:
+`netget.site`, `cleaker.me`, `*.cleaker.me`, `neurons.me`. They live at the root, in `cleaker.me/netget.domains`. They
+come with every initialization: they are the root's state, persisted with the tree and loaded at each start, and a
+fresh install seeds them once. They are never a file written next to the tree. The root's owner can change them like any
+other entry, with a signed write.
+
+Every other domain is added later, by the person it belongs to, under their own node, and is not part of the init.
+For example, `elbuentono.com` goes under `@jabellae.netget.domains`.
+
+The root's `netget` holds whatever else is about the gateway of the namespace (`netget.domains`, `netget.apps`,
+`netget.port`, `netget.main.server.name`, …). Credentials that belong to the namespace, not to a person, are kept apart in
+`keys.namespace` (section 3): for example the Meta app, whose id is the app's, not a user's, and which every user's
+Connect with Facebook uses.
+
+Domain keys contain dots, so they are stored escaped, like today's `escapeDomainKey` (`*.cleaker.me` included).
+
+The handle `netget` should be reserved. Otherwise someone could claim `netget.cleaker.me` as a person, which would be
+confused with the root's branch.
+
 ---
 
 ## 3. What you see depends on who you are
@@ -184,7 +205,7 @@ HTTP routes and capability names (`/gateway-identity`, `gateway:admin`, `gateway
 |---|---|---|
 | Identity | The server key already exists and is random (`self.keys.json`, `ensureCleakerIdentityConfig`). The namespace seed may be the public name: that is the axis, and it opens nothing secret (v3 secret branches come from `_()`, not the seed; v4 uses the random identity root). Writes are authorized by the key registered at the claim (`isNamespaceWriteAuthorized`), not by the monad's `SEED`. Mesh announcements use `MONAD_PRIVATE_KEY`. `isNamespaceLocalToThisInstallation` / `isRecognizedOwnRootConstant` still accept only what hangs off the boot identity. There is no signature binding the server key to the namespace. A public `identityHash` is not authority (fix on origin: monad `cda690a3`, `4501dd0d`, `b2581b4b`; cleaker `54d571b`). | The public name remains the constant axis. Owner authority is a random key, off the VM, never a `prove()` signature from the public seed. Server key stays as it is. Guards come from the hosting signature (section 4; already designed in Surface-Identity-Claims.md). |
 | Gateway authority | A separate claim: `daemon.gateways.<gatewayId>` in `modules/monad/Typescript/src/claim/gatewayAuthority.ts`, and `netget.owner.*` in `GatewayClaimsManager.ts`, materialized as `gateway-claims.json`. `/check-auth` sets `isOwner` when the identity is that single `claims.owner`. | The owner of the node is the owner of its `/netget`. No separate gateway claim. `gateway:admin` is computed from node ownership. `gateway-claims.json` remains only as a cache derived from the tree, for Lua (`me_sig.lua`, `operator_access.lua`, `auth.lua`). |
-| Domains | Stored under `users.<owner>.domains["example.com"].…` in `kernel/domainStore.ts`, with an index at `users.netget.domainIndex`. `GET /domains` returns the **whole** list (`getDomains()`). On the VM, rows from the old sqlite table were never migrated into the tree. `type: 'direct' \| 'mesh'` is not implemented. | `@<owner>.netget.domains`. The API returns only the node of this session. Sqlite is migrated into the tree; `direct` / `mesh` exist; `domain-map.json` is generated from the tree. |
+| Domains | Stored under `users.<owner>.domains["example.com"].…` in `kernel/domainStore.ts`, with an index at `users.netget.domainIndex`. `GET /domains` returns the **whole** list (`getDomains()`). On the VM, rows from the old sqlite table were never migrated into the tree. Checked 2026-12-12 (read only): the VM's `domain-map.json` has exactly the root's four entries (`netget.site`, `cleaker.me`, `*.cleaker.me`, `neurons.me`). It is generated from the tree (generatedAt = the r20261211-3 activation). The records sit under the fallback owner `netget`, at `users.netget.domains.<key>`, with the index at `users.netget.domainIndex`, written with the internal token. Public reads of them answer `closed`. `cleaker.me/netget` (the root's branch) is still empty. The root `cleaker.me` has no claim on the VM. `type: 'direct' \| 'mesh'` is not implemented. | `@<owner>.netget.domains`. The API returns only the node of this session. Sqlite is migrated into the tree; `direct` / `mesh` exist; `domain-map.json` is generated from the tree. |
 | Apps | A machine file, `~/.get/runtime/apps.json`, not owned by a node. | `<node>.netget.apps`. `/apps/report` writes to the node it is told to. |
 | Logs | Nginx files on the machine, not split by handle. | `<node>.netget.logs`, tagged as in section 7. |
 | Handle entries | `resolveEntry` (in `session/entryContext.js`, via `rootNamespaceOf`) places a handle at the **root** (`namespace: cleaker.me`, `semanticPath: '/'`). | `suign.cleaker.me` lands at `@suign`; `/netget` on that entry is `@suign.netget`. |

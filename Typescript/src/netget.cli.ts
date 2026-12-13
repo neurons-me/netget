@@ -450,6 +450,31 @@ program
     }
   });
 
+// The domains of the tree (runtime/domainTree.ts): certificates for the ones that have none, then the routing table.
+// The only thing that makes this ask Let's Encrypt for a name is that name being served by the tree, which takes the
+// root owner's signature (and, for a node's domain, the node owner's declaration too). One JSON line out.
+program
+  .command('domains-sync')
+  .description('Read the served domains from the namespace tree, provision a certificate (HTTP-01) for each one that has none (with backoff after a failure), and regenerate domain-map.json. Prints one JSON line.')
+  .option('--email <email>', 'Contact email for the Let\'s Encrypt account (or NETGET_ACME_EMAIL)')
+  .option('--no-acme', 'Only regenerate the routing table')
+  .action(async (opts: { email?: string; acme?: boolean }) => {
+    try {
+      const { syncDomainsFromTree } = await import('./runtime/domainMap.js');
+      const { provisionCert, certExists } = await import('./modules/NetGetX/Domains/SSL/Certbot/certbotProvision.ts');
+      const email = String(opts.email || process.env.NETGET_ACME_EMAIL || '').trim();
+      const useAcme = opts.acme !== false && !!email;
+      // certExists: the certificate is there AND valid for at least another day (an expiring one is asked for again).
+      const { tree, acme: acmeRun } = await syncDomainsFromTree(useAcme ? { provision: (domain) => provisionCert(domain, email, { store: false }), hasCert: certExists } : {});
+      const acme = opts.acme === false ? 'skipped' : !email ? 'no email (--email or NETGET_ACME_EMAIL)' : acmeRun;
+      console.log(JSON.stringify({ ok: true, served: tree.served.map((d) => ({ domain: d.domain, source: d.source, owner: d.owner, type: d.type })), notServed: tree.notServed, acme }));
+      process.exit(0);
+    } catch (err: any) {
+      console.log(JSON.stringify({ ok: false, message: err instanceof Error ? err.message : String(err) }));
+      process.exit(1);
+    }
+  });
+
 program
   .command('sync-certs')
   .description('Re-link every registered domain\'s cert/key paths from /etc/letsencrypt/live, fix gateway-worker read ACLs, and hot-reload nginx if anything changed. Called by the certbot renewal deploy hook (certbotProvision.ts) after every successful renewal — must exist as a real command, since the hook shells out to it non-interactively.')

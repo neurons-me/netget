@@ -9,9 +9,10 @@
 //   server   a service at host:port                 target: 127.0.0.1:4000, rpi.local:8080
 //   app      an app registered with this gateway    target: app:<name>   (a type `server` or `proxy` route)
 //   proxy    the monad's own semantic surface       target: (none)
+//   redirect another site, the request path kept   target: https://<host>   (no path, no port, no credentials)
 // Not supported yet: an upstream over TLS (https://...), a path on the target, another gateway as a destination.
 
-export type DestinationKind = 'static' | 'server' | 'app' | 'proxy';
+export type DestinationKind = 'static' | 'server' | 'app' | 'proxy' | 'redirect';
 
 export interface RouteTargetContext {
   /** Ports of the apps registered with this gateway: reached by `app:<name>`, never by port. */
@@ -30,6 +31,7 @@ export const DESTINATION_KINDS: ReadonlyArray<{ kind: DestinationKind; label: st
   { kind: 'server', label: 'Servicio en un puerto', type: 'server', example: '127.0.0.1:4000', note: 'Un servicio HTTP en host:puerto (esta máquina u otra de la red).' },
   { kind: 'static', label: 'Carpeta de archivos', type: 'static', example: '/Users/yo/mi-sitio/dist', note: 'Una carpeta absoluta con index.html.' },
   { kind: 'proxy', label: 'Superficie del monad', type: 'proxy', example: '', note: 'Lo resuelve el monad de este gateway; sin destino.' },
+  { kind: 'redirect', label: 'Redirección a otro sitio', type: 'redirect', example: 'https://ejemplo.com', note: 'Manda cada petición a ese sitio, con la misma ruta (302).' },
 ]);
 
 const LOOPBACK = /^(127(\.\d{1,3}){3}|localhost|0\.0\.0\.0|::1|\[::1\])$/i;
@@ -48,6 +50,18 @@ export function checkRouteTarget(typeIn: unknown, targetIn: unknown, context: Ro
     if (target.includes('\0') || target.split('/').some((s) => s === '..')) return refuse('STATIC_PATH', 'la ruta no puede contener ".." ni caracteres de control');
     if (target.length > 1024) return refuse('STATIC_PATH', 'la ruta es demasiado larga');
     return { ok: true, kind: 'static', type: 'static', target: target.length > 1 ? target.replace(/\/+$/, '') : target };
+  }
+
+  // redirect: only https://<host>. The router appends the request's own path and query; nothing of the target is a
+  // path, a port or a credential, so the destination is a site, never a way to build an arbitrary URL.
+  if (type === 'redirect') {
+    if (!target) return refuse('TARGET_REQUIRED', 'una redirección necesita https://<dominio>');
+    const r = /^https:\/\/([A-Za-z0-9.-]+)\/?$/.exec(target);
+    if (!r) return refuse('REDIRECT_SHAPE', 'la redirección debe ser https://<dominio>, sin ruta, puerto ni credenciales');
+    const host = r[1].toLowerCase();
+    if (!HOSTNAME.test(host) || !host.includes('.')) return refuse('HOST', 'el destino no es un dominio válido');
+    if (LOOPBACK.test(host) || LINK_LOCAL.test(host)) return refuse('REDIRECT_LOCAL', 'una redirección pública no apunta a esta máquina');
+    return { ok: true, kind: 'redirect', type: 'redirect', target: `https://${host}` };
   }
 
   if (type === 'proxy' && target === '') return { ok: true, kind: 'proxy', type: 'proxy', target: '' };
@@ -83,5 +97,5 @@ export function checkRouteTarget(typeIn: unknown, targetIn: unknown, context: Ro
     return { ok: true, kind: 'server', type, target: `${host}:${port}` };
   }
 
-  return refuse('TYPE', `tipo "${type || '(vacío)'}" no soportado: usa static, server o proxy`);
+  return refuse('TYPE', `tipo "${type || '(vacío)'}" no soportado: usa static, server, proxy o redirect`);
 }

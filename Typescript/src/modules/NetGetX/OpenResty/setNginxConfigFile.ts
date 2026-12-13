@@ -20,6 +20,16 @@ export function buildNginxConfigContent(layout: OpenRestyLayout = detectOpenRest
     // proxies a domain-map route of type server/proxy to its target -- `app:<name>` resolves to the app's registered
     // port, which for a monad IS the monad -- so a domain pointed at a monad would otherwise reach its control routes.
     const doorDeny = doorDenyRules('        ');
+    // A domain-map route of type redirect (routeTargets.ts: target is https://<host>, nothing else) answers the same on
+    // :80 and :443, with the request's own path and query. The target is checked again here: the map is a file, and a
+    // file is not an authority. Exact host only on :80 (a wildcard is a :443 route like any other).
+    const redirectLua = (route: string) => `
+                    local rt = ${route}.target
+                    if type(rt) ~= "string" or not rt:match("^https://[%w%.%-]+$") then
+                        ngx.exit(ngx.HTTP_NOT_FOUND)
+                        return
+                    end
+                    return ngx.redirect(rt .. ngx.var.request_uri, ngx.HTTP_MOVED_TEMPORARILY)`;
     const sslCertPath = MKCERT_CERT_PATH;
     const sslKeyPath  = MKCERT_KEY_PATH;
     const sqliteDatabasePath = path.join(xConfig, 'domains.db');
@@ -40,6 +50,13 @@ export function buildNginxConfigContent(layout: OpenRestyLayout = detectOpenRest
     const reactUmdDir = path.join(allThisRoot, 'packages/GUI/Typescript/node_modules/react/umd');
     const reactDomUmdDir = path.join(allThisRoot, 'packages/GUI/Typescript/node_modules/react-dom/umd');
     const namespaceSurfaceAssetsDir = path.resolve(thisDir, '../../../../assets/namespace-surface/assets');
+    // The landing for a host with no route ("<host> reaches this gateway: claim it"), on :80 (on :443 a host with no route
+    // has no certificate, so the handshake fails before any page), and
+    // what it reads: the domain's status (runtime/domain-status.json, written by the generator from the tree) and the
+    // claim requests it records (runtime/domain-requests.json: a hint for the root's owner, never an authority).
+    const landingPagePath = path.resolve(thisDir, '../../../../assets/gateway-pages/unknown-host.html');
+    const domainStatusPath = path.join(xConfig, 'runtime', 'domain-status.json');
+    const domainRequestsPath = path.join(xConfig, 'runtime', 'domain-requests.json');
     const posix = (value: string) => value.replaceAll('\\', '/');
     const landingAssetLocations = [
         fs.existsSync(guiUmdPath) ? `
@@ -67,6 +84,17 @@ export function buildNginxConfigContent(layout: OpenRestyLayout = detectOpenRest
         access_log off;
     }` : '',
     ].filter(Boolean).join('\n');
+
+    // The landing's two endpoints, on the :80 default server, for the host asked for (never a host named in the request).
+    const domainStatusLocations = `
+    location = /.well-known/netget/domain {
+        access_log off;
+        content_by_lua_block { _G.serve_domain_status() }
+    }
+    location = /.well-known/netget/domain/request {
+        client_max_body_size 4k;
+        content_by_lua_block { _G.record_domain_request() }
+    }`;
 
     // mainServerName drives State 1 (NOT_CONFIGURED). Empty/unset → no public
     // domain has been set up yet via `netget` CLI → Main Server → Set public domain.
@@ -125,6 +153,9 @@ http {
         local GATEWAY_STATUS_TEMPLATE_PATH = "${gatewayStatusTemplatePath}"
         local NO_MONAD_TEMPLATE_PATH = "${noMonadTemplatePath}"
         local MAIN_SERVER_NAME = "${mainServerName}"
+        local LANDING_PATH = "${posix(landingPagePath)}"
+        local DOMAIN_STATUS_PATH = "${posix(domainStatusPath)}"
+        local DOMAIN_REQUESTS_PATH = "${posix(domainRequestsPath)}"
 
         local function read_file(p)
             local f = io.open(p, "r")
@@ -148,6 +179,107 @@ http {
 
         -- GatewayStatus.html template: read once at init, gsub'd per request.
         _G.GATEWAY_STATUS_TEMPLATE = read_file(GATEWAY_STATUS_TEMPLATE_PATH)
+
+        -- The landing for a host with no route: served as-is (static; it asks /.well-known/netget/domain for the rest).
+        _G.LANDING_PAGE = read_file(LANDING_PATH)
+        function _G.serve_landing(status)
+            if not _G.LANDING_PAGE then return false end
+            ngx.status = status or ngx.HTTP_OK
+            ngx.header["Content-Type"] = "text/html; charset=utf-8"
+            ngx.header["Cache-Control"] = "no-store"
+            ngx.say(_G.LANDING_PAGE)
+            return true
+        end
+
+        local function request_host()
+            return (string.lower(ngx.var.host or ""):gsub(":%d+$", ""))
+        end
+
+        -- What this gateway knows about the host asked for, and what it received: read-only, about this host only.
+        function _G.serve_domain_status()
+            ngx.header["Content-Type"] = "application/json; charset=utf-8"
+            ngx.header["Cache-Control"] = "no-store"
+            local host = request_host()
+            local status = nil
+            local raw = read_file(DOMAIN_STATUS_PATH)
+            if raw then
+                local ok, decoded = pcall(cjson.decode, raw)
+                if ok and type(decoded) == "table" then status = decoded end
+            end
+            local entry = status and type(status.domains) == "table" and status.domains[host] or nil
+            local map = _G.DOMAIN_MAP
+            local route = map and type(map.domains) == "table" and map.domains[host] or nil
+            ngx.say(cjson.encode({
+                host = host,
+                received = {
+                    host = ngx.var.http_host or "",
+                    scheme = ngx.var.scheme,
+                    port = ngx.var.server_port,
+                    from = ngx.var.remote_addr,
+                    at = ngx.now(),
+                },
+                routed = route ~= nil,
+                root = status and status.root or cjson.null,
+                transport = status and status.transport or cjson.null,
+                updatedAt = status and status.updatedAt or cjson.null,
+                domain = entry or cjson.null,
+            }))
+        end
+
+        -- "Someone declared this host in their node": recorded for the host this request reached (so only for a name
+        -- whose DNS already points here), one entry per host, at most 500 hosts. It grants nothing: the generator
+        -- shows it only if that node really holds a signed declaration, and serving it takes the root's signature.
+        function _G.record_domain_request()
+            ngx.header["Content-Type"] = "application/json; charset=utf-8"
+            ngx.header["Cache-Control"] = "no-store"
+            if ngx.req.get_method() ~= "POST" then
+                ngx.status = 405
+                ngx.say('{"ok":false,"error":"METHOD"}')
+                return
+            end
+            local host = request_host()
+            if not host:match("^[a-z0-9][a-z0-9.-]*[a-z0-9]$") or not host:find(".", 1, true) or #host > 253 then
+                ngx.status = ngx.HTTP_BAD_REQUEST
+                ngx.say('{"ok":false,"error":"HOST"}')
+                return
+            end
+            ngx.req.read_body()
+            local raw = ngx.req.get_body_data() or ""
+            local ok, body = pcall(cjson.decode, raw)
+            local owner = (ok and type(body) == "table" and type(body.owner) == "string") and string.lower(body.owner) or ""
+            if #owner > 253 or not owner:match("^[a-z0-9][a-z0-9.-]*[a-z0-9]$") or not owner:find(".", 1, true) then
+                ngx.status = ngx.HTTP_BAD_REQUEST
+                ngx.say('{"ok":false,"error":"OWNER"}')
+                return
+            end
+            local requests = {}
+            local current = read_file(DOMAIN_REQUESTS_PATH)
+            if current then
+                local okc, decoded = pcall(cjson.decode, current)
+                if okc and type(decoded) == "table" then requests = decoded end
+            end
+            if not requests[host] then
+                local n = 0
+                for _ in pairs(requests) do n = n + 1 end
+                if n >= 500 then
+                    ngx.status = 429
+                    ngx.say('{"ok":false,"error":"FULL"}')
+                    return
+                end
+            end
+            requests[host] = { owner = owner, at = ngx.now() }
+            local tmp = DOMAIN_REQUESTS_PATH .. ".tmp"
+            local f = io.open(tmp, "w")
+            if not f then
+                ngx.status = ngx.HTTP_SERVICE_UNAVAILABLE
+                ngx.say('{"ok":false,"error":"UNWRITABLE"}')
+                return
+            end
+            f:write(cjson.encode(requests))
+            f:close()
+            os.rename(tmp, DOMAIN_REQUESTS_PATH)
+            ngx.say('{"ok":true}')
+        end
         _G.MAIN_SERVER_NAME = MAIN_SERVER_NAME
 
         -- no-monad.html template (NRP namespace surface, state 5): read once at
@@ -245,6 +377,7 @@ ${doorDeny}
             access_log off;
         }
 ${landingAssetLocations}
+${domainStatusLocations}
 
         location / {
             # State 1 (NOT_CONFIGURED): if no public main domain has been set
@@ -255,6 +388,29 @@ ${landingAssetLocations}
             # which must continue to show the real panel so the CLI-driven
             # setup flow (which runs against local.netget) keeps working.
             content_by_lua_block {
+                do
+                    local rhost = string.lower(ngx.var.host or ""):gsub(":%d+$", "")
+                    local rmap = _G.DOMAIN_MAP
+                    local rroute = rmap and type(rmap.domains) == "table" and rmap.domains[rhost] or nil
+                    if type(rroute) == "table" and rroute.type == "redirect" then${redirectLua('rroute')}
+                    end
+                    -- A declared domain that has its certificate is https: plain http goes there, same path and query.
+                    -- (A domain with its own server block listens on :80 there; this is the one served by this default
+                    -- server, a static site: before this it got "Not on this gateway" on http.)
+                    if type(rroute) == "table" and type(rroute.ssl) == "table" and rroute.ssl.enabled == true then
+                        return ngx.redirect("https://" .. rhost .. ngx.var.request_uri, ngx.HTTP_MOVED_PERMANENTLY)
+                    end
+                    -- A host with no route that reached this gateway (its DNS points here): the landing, where it can be
+                    -- claimed. Not this gateway's own names (the panel) and not before a main domain is set (State 1).
+                    if rroute == nil and rmap and type(rmap.domains) == "table" then
+                        local rest = rhost:match("^[^.]+%.(.+)$")
+                        if rest then rroute = rmap.domains["*." .. rest] end
+                    end
+                    local rlocal = rhost == "local.netget" or rhost == "localhost" or rhost == "127.0.0.1" or rhost:match("%.local$")
+                    if rroute == nil and not rlocal and _G.MAIN_SERVER_NAME ~= "" and rhost ~= _G.MAIN_SERVER_NAME then
+                        if _G.serve_landing(ngx.HTTP_NOT_FOUND) then return end
+                    end
+                end
                 if _G.MAIN_SERVER_NAME == "" then
                     local host = string.lower(ngx.var.host or ""):gsub(":%d+$", "")
                     local is_local = host == "local.netget"
@@ -468,7 +624,9 @@ ${doorDeny}
                     -- State 3 (DOMAIN_NOT_FOUND): host is not registered in
                     -- domain-map.json and is not local.netget/*.local/an IP.
                     -- Serve the GatewayStatus page with setup instructions
-                    -- instead of a bare 404.
+                    -- instead of a bare 404. (Rarely seen: a host with no route
+                    -- gets no certificate, so its TLS handshake fails before
+                    -- this. The claim landing is on :80.)
                     local body = _G.render_gateway_status(3, host, "")
                     if body then
                         ngx.status = ngx.HTTP_NOT_FOUND
@@ -478,6 +636,10 @@ ${doorDeny}
                     end
                     ngx.exit(ngx.HTTP_NOT_FOUND)
                     return
+                end
+
+                -- A redirect has nothing behind it to wait for: it answers before the ACME_PENDING page.
+                if route.type == "redirect" then${redirectLua('route')}
                 end
 
                 -- State 2 (ACME_PENDING): domain is registered but its cert

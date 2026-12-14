@@ -18,7 +18,7 @@
 //   namespace  a namespace's own door (cleaker.me, www, a handle): the monad handed this page its namespace.
 //   gateway    any other door (netget.site, localhost, whatever nginx serves statically).
 //   host       local.host: this machine's own dashboard, a different surface that is not a composition of this app.
-import { frontendRole, rootNamespaceOf, mainServerDoor } from './providerBoot.js';
+import { frontendRole, rootNamespaceOf, mainServerDoor, isMachineHost } from './providerBoot.js';
 import { GATEWAY_ADMIN, GATEWAY_LOGS } from './gatewayCapabilities.js';
 
 export const ENTRY_KINDS = Object.freeze(['namespace', 'gateway', 'host']);
@@ -46,6 +46,25 @@ export function resolveEntry({ host, boot, declared, pathname }) {
       semanticPath: '/',
       // The page IS the namespace (rule 1): its own interface, no app's brand over it. netget is one of its routes (/netget).
       brand: null,
+    };
+  }
+  // Root mode (docs/MachineAndNamespace.md): the machine's own address enters netget's app, like the main server's door
+  // ("/" is /netget), in the namespace this machine declares it answers as (else none: the address only). The document is
+  // offered without the owner check -- reaching loopback is the access; each part keeps its own `requires`, and the
+  // gateway still authorizes every request it receives.
+  if (isMachineHost(host)) {
+    const declaredNamespace = lower(declared && declared.namespace);
+    const p = String(pathname || '').replace(/\/+$/, '');
+    return {
+      kind: 'gateway',
+      rootMode: true,
+      namespace: declaredNamespace || lower(host),
+      namespaceSource: declaredNamespace ? 'declared' : 'address',
+      isMainServerDoor: false,
+      canonicalPath: p === '/netget' ? '/' : null,
+      semanticPath: '/netget',
+      hideBarItems: ['users', 'blockchain', 'url', 'dashboard'],
+      brand: 'netget',
     };
   }
   const door = mainServerDoor({ host, declared, pathname });
@@ -82,6 +101,7 @@ const LEFT = {
   dashboard: { label: 'Dashboard', to: '/home', icon: 'dashboard', placement: 'end' },
   domains: { label: 'Domains', to: '/domains', icon: 'language', requires: ADMIN, placement: 'end' },
   logs: { label: 'Logs', to: '/logs', icon: 'article', requires: LOGS, placement: 'end' },
+  machine: { label: 'Machine', to: '/machine', icon: 'memory', placement: 'end' },
   // No Monad item: the GUI's left bar dropped the monad orb (GUI a13ef0da). The /monad page stays, reached by its route.
 };
 
@@ -89,6 +109,7 @@ const CONTENT = {
   dashboard: { label: 'Dashboard', component: 'NetgetDashboard', route: '/home', needs: 'backend', note: 'Gateway status (REST: /gateway-identity, /apps).' },
   domains: { label: 'Domains', component: 'NetgetDomains', route: '/domains', needs: 'both', requires: ADMIN, note: 'Domain routing CRUD (REST, stored through the monad).' },
   logs: { label: 'Logs', component: 'NetgetLogs', route: '/logs', needs: 'backend', requires: LOGS, note: 'Nginx log viewer (REST).' },
+  machine: { label: 'Machine', component: 'NetgetMachine', route: '/machine', needs: 'monad', note: "This machine: CPU, memory, storage and live requests, as its own monad reports them (self-reported)." },
   monad: { label: 'Monad', component: 'NetgetMonad', route: '/monad', needs: 'monad', note: "This netget's own monad: the surface it reports." },
   // The server answers /apps with this page to a browser and with the registry (JSON) to a program.
   apps: { label: 'Apps', component: 'NetgetDashboard', route: '/apps', needs: 'backend', note: 'The apps registered on this host (same view as the dashboard).' },

@@ -37,11 +37,17 @@ on the serving machine. `dev-env` keeps `creds/devowner.json` on disk; that is f
 
 ## 3. Root mode must really mean "on the machine"
 
-A page from the internet can make your browser send requests to `127.0.0.1` (CSRF to loopback, DNS rebinding).
-Root mode accepts:
+A page from the internet can make your browser send requests to `127.0.0.1` (CSRF to loopback, DNS rebinding):
+"the request came from loopback" proves nothing in a browser. The gateway already follows this: every change
+through the admin block needs a signed `X-Me-Proof` (or a signed tree write), whatever the peer. So:
 
-- `Host` exactly `127.0.0.1[:port]` (not a name that resolves there);
-- for any change, `Origin` equal to that same origin; no CORS.
+- **Changes authorized by a signature** stay as they are, including cross-origin (a panel elsewhere that selected
+  this gateway and signs). A blanket `Origin` rule would add nothing there and would break that.
+- **Anything authorized only by being on the machine** (root-mode actions, today none) must check `Host` exactly
+  `127.0.0.1[:port]` / `[::1]` and `Origin` equal to that same origin, and send no CORS headers.
+- **Found 2026-12-13:** some loopback-gated *reads* reflect any `Origin` with credentials (`networks.lua`,
+  `/apps/<name>/` static aliases), so a page elsewhere can read their answers through your browser. Worth closing
+  when root mode gains its own actions.
 
 On a VM, root mode is never published on the public IP. You reach it with an SSH tunnel, so it is loopback again,
 with the same code and the same rule:
@@ -57,7 +63,14 @@ The public IP serves only what the main server name points at (a namespace), nev
 Set from root mode: which namespace this machine answers as by default (`netget.main.server.name`, monad
 `claim/mainServer.ts`). The machine chooses; the namespace owner accepts by signing, as with `netget.hosting`.
 
-## 5. Not built
+## 5. Built (2026-12-13)
+
+- Front end: `127.0.0.1` / `::1` enter **root mode** (`providerBoot.js` `isMachineHost`, `entryContext.js`): netget's
+  app at the `/netget` pointer, in the namespace this machine declares, offered without the owner check (each part
+  keeps its `requires`; the gateway authorizes every request). New part **Machine** (`/machine`): this machine's own
+  monad report (`HostSurface`). `localhost` is unchanged: a namespace door, the panel only at `/netget` for an admin.
+
+## 6. Not built
 
 - Splitting the admin block. Today one server block serves `localhost` and `127.0.0.1` alike, loopback-only
   (`setNginxConfigRoutes.ts`, `server_name localhost 127.0.0.1`), and the same `<Cleaker>` gateway entry renders on

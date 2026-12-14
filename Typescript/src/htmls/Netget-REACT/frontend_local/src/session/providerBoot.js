@@ -43,6 +43,13 @@ export function hostIsNamespace(host, boot) {
 // say which screens a page gets -- the address does: the namespace's own hosts
 // get the Cleaker app (which reaches the gateway at /netget), any other host
 // the monad answers for (netget.site) the admin screens.
+// The machine's own address (docs/MachineAndNamespace.md): 127.0.0.1 / ::1 is "root mode" -- this machine as such, reached
+// only from the machine (or through an SSH tunnel to it). A name (localhost, a domain) is a namespace.
+export function isMachineHost(host) {
+  const h = String(host || '').trim().toLowerCase();
+  return h === '127.0.0.1' || h === '::1' || h === '[::1]';
+}
+
 export function frontendRole({ host, boot }) {
   if (host === 'local.cleaker') return 'cleaker';
   if (host === 'local.host') return 'host';

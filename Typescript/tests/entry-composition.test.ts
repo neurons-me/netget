@@ -61,6 +61,26 @@ for (const declared of [null, { namespace: 'localhost', mainServerName: null }])
   assert.deepEqual(e.hideBarItems, ['url', 'dashboard']);
 }
 
+// ── root mode: the machine's own address (docs/MachineAndNamespace.md) ─────────────────────────────────────────────────────
+{
+  for (const host of ['127.0.0.1', '::1', '[::1]']) {
+    const e = resolveEntry({ host, boot: null, declared: null, pathname: '/' });
+    assert.equal(e.kind, 'gateway', `${host}: netget's app`);
+    assert.equal(e.rootMode, true, `${host}: root mode`);
+    assert.equal(e.isMainServerDoor, false, 'root mode is not the public main-server door');
+    assert.equal(e.semanticPath, '/netget');
+    assert.equal(e.brand, 'netget');
+  }
+  const named = resolveEntry({ host: '127.0.0.1', boot: null, declared: { namespace: 'Cleaker.me', mainServerName: 'netget.site' }, pathname: '/netget' });
+  assert.equal(named.namespace, 'cleaker.me', 'root mode works in the namespace this machine declares');
+  assert.equal(named.namespaceSource, 'declared');
+  assert.equal(named.canonicalPath, '/', '/netget on root mode is "/"');
+  const bare = resolveEntry({ host: '127.0.0.1', boot: null, declared: null, pathname: '/' });
+  assert.equal(bare.namespaceSource, 'address', 'no declaration: only the address');
+  // localhost is a name: never root mode
+  assert.equal(resolveEntry({ host: 'localhost', boot: null, declared: null, pathname: '/' }).rootMode, undefined, 'localhost is a namespace door, not root mode');
+}
+
 // ── the separate host surface is not a composition of this app ─────────────────────────────────────────────────────────
 assert.equal(resolveEntry({ host: 'local.host', boot: null, declared: null, pathname: '/' }).kind, 'host');
 
@@ -77,8 +97,8 @@ const contentIds = (doc: any) => Object.keys(doc.GUI.children.content.children);
 const left = (id: string) => NETGET_DOCUMENT.GUI.children.bars.children.left.children[id];
 const content = (id: string) => NETGET_DOCUMENT.GUI.children.content.children[id];
 
-assert.deepEqual(leftIds(NETGET_DOCUMENT), ['dashboard', 'domains', 'logs']);
-assert.deepEqual(contentIds(NETGET_DOCUMENT).sort(), ['apps', 'dashboard', 'domains', 'logs', 'monad', 'privacy', 'terms']);
+assert.deepEqual(leftIds(NETGET_DOCUMENT), ['dashboard', 'domains', 'logs', 'machine']);
+assert.deepEqual(contentIds(NETGET_DOCUMENT).sort(), ['apps', 'dashboard', 'domains', 'logs', 'machine', 'monad', 'privacy', 'terms']);
 assert.equal(typeof (entryModule as any).netgetDocumentFor, 'undefined', 'there is no document picker on resolveEntry');
 assert.equal(ENTRY_KINDS.includes('namespace') && ENTRY_KINDS.includes('gateway'), true);
 assert.equal('document' in resolveEntry({ host: 'localhost', boot: null, declared: null, pathname: '/' }), false, 'the resolved entry carries no document');
@@ -119,6 +139,13 @@ assert.ok(!/const NETGET_DOCUMENT\b/.test(app), 'the document is not redeclared 
 
 // Pointer + who you are: offerGatewayDocument (the check Cleaker runs inside the session)
 import { atGatewayPointer, offerGatewayDocument, GATEWAY_BRANCH_ROUTES } from '../src/htmls/Netget-REACT/frontend_local/src/session/offerGatewayDocument.js';
+{
+  const root = { kind: 'gateway', rootMode: true };
+  assert.equal(atGatewayPointer({ entry: root, pathname: '/' }), true, 'root mode enters at the /netget pointer');
+  assert.equal(await offerGatewayDocument({ session: null, entry: root, pathname: '/', resolvers: {} }), true,
+    'root mode: the document is offered without the owner check (being on the machine is the access)');
+  assert.ok(GATEWAY_BRANCH_ROUTES.includes('/machine'));
+}
 
 const nsEntry = resolveEntry({ host: 'cleaker.me', boot: bothBoot, declared: declaredMain, pathname: '/' });
 const handleEntry = resolveEntry({ host: 'jabellae.cleaker.me', boot: handleBoot, declared: declaredMain, pathname: '/' });

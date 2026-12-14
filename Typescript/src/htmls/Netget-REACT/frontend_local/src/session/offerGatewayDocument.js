@@ -18,6 +18,7 @@ export const GATEWAY_BRANCH_ROUTES = Object.freeze([
   '/domains',
   '/logs',
   '/monad',
+  '/machine',
   '/apps',
   '/terms-and-conditions',
   '/privacy-policy',
@@ -29,7 +30,7 @@ export const GATEWAY_BRANCH_ROUTES = Object.freeze([
  * ("/" on that door is /netget). On any other door, only the gateway branch's paths count.
  */
 export function atGatewayPointer({ entry, pathname }) {
-  if (entry && entry.isMainServerDoor) return true;
+  if (entry && (entry.isMainServerDoor || entry.rootMode)) return true;
   const path = clean(pathname);
   return GATEWAY_BRANCH_ROUTES.some((route) => path === route || path.startsWith(`${route}/`));
 }
@@ -43,6 +44,9 @@ export function atGatewayPointer({ entry, pathname }) {
  */
 export async function offerGatewayDocument({ session, entry, pathname, resolvers, scope, signal }) {
   if (!atGatewayPointer({ entry, pathname })) return false;
+  // Root mode: being on the machine is the access (docs/MachineAndNamespace.md). Offering a document grants nothing:
+  // parts keep their `requires`, the gateway authorizes every request.
+  if (entry && entry.rootMode) return true;
   const resolve = resolvers && resolvers[GATEWAY_ADMIN];
   if (typeof resolve !== 'function') return false;
   try {

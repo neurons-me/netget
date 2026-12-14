@@ -134,6 +134,7 @@ const NETGET_PAGES = {
   NetgetDomains: wrapped(DOMAINS_SPEC),
   NetgetLogs: wrapped(LOGS_SPEC),
   NetgetMonad: wrapped(MONAD_SPEC),
+  NetgetMachine: () => <HostSurface endpoint={netgetMonadTransportOrigin()} />,
   NetgetTerms: () => <MediaPage><TermsAndConditions /></MediaPage>,
   NetgetPrivacy: () => <MediaPage><PrivacyPolicy /></MediaPage>,
 };
@@ -251,7 +252,7 @@ function EntryApp() {
   return (
     <LauncherPopoverProvider>
       <Me>
-        {entry.isMainServerDoor ? <DoorRouter mapRootToNetget={offered}>{shell}</DoorRouter> : shell}
+        {(entry.isMainServerDoor || entry.rootMode) ? <DoorRouter mapRootToNetget={offered}>{shell}</DoorRouter> : shell}
       </Me>
     </LauncherPopoverProvider>
   );

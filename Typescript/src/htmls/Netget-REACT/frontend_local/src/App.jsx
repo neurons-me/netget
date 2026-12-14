@@ -246,6 +246,9 @@ function EntryApp() {
       // netget's own mark (whose page this is), apart from the person's QR: the QR is the person's, the brand is netget's
       // (this.gui Roles-and-Territories.md, "Two marks in the bars"). Offered only with the gateway document.
       brand={entry.brand === 'netget' ? NETGET_BRAND : undefined}
+      // netget's panel is a site over the namespace (Case 2), not the namespace's door: brand + address, the QR as the
+      // only chrome (no side rail; themes and bars in the QR's Settings). Applied with the document.
+      site={entry.brand === 'netget'}
       semanticPath={entry.semanticPath}
     />
   );

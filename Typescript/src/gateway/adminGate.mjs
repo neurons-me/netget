@@ -34,6 +34,7 @@ export const PUBLIC_ROUTES = new Set([
   'GET /port-info',
   'GET /cleaker/resolve',
   'GET /apps',
+  'GET /apps-tree',
   'GET /openresty-status',
   'GET /frontend-mode',
   'GET /apps/:name/frontend-mode',

@@ -10,7 +10,7 @@ const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'netget-app-tree-'));
 process.env.NETGET_DATA_DIR = dataDir;
 process.env.MONAD_NETGET_DISABLED = '1';
 
-const { readAppTree, appConfigHash, checkAppRecord, releaseFolder, sitesDir } = await import('../src/runtime/appTree.ts');
+const { readAppTree, appConfigHash, checkAppRecord, releaseFolder, sitesDir, describeApps } = await import('../src/runtime/appTree.ts');
 const { generateDomainMap, getDomainMapPath } = await import('../src/runtime/domainMap.ts');
 
 const ROOT = 'gw.test';
@@ -65,6 +65,38 @@ fs.writeFileSync(path.join(sites, 'neurons.me', 'r1', 'index.html'), '<h1>r1</h1
 const neurons = view.served.find((a) => a.name === 'neurons.me')!;
 assert.equal(releaseFolder(neurons, sites), path.join(sites, 'neurons.me', 'r2'), 'the release the tree names');
 assert.equal(releaseFolder(view.served.find((a) => a.name === 'polls')!, sites), null, 'v7 is not on this machine: null, never another release');
+
+// ── the panel's view (GET /apps-tree) ───────────────────────────────────────────────────────────────────────────────
+{
+  const domains = [
+    { domain: 'neurons.me', target: 'app:neurons.me' },
+    { domain: 'www.neurons.me', target: 'APP:Neurons.me' },
+    { domain: 'ft.example', target: 'app:fulltrailer' },
+    { domain: 'other.example', target: '127.0.0.1:4000' },
+    { target: 'app:polls' },                             // no domain: not a row
+  ];
+  const pub = describeApps(view, sites, domains);
+  const by = Object.fromEntries(pub.apps.map((a) => [a.name, a]));
+  assert.deepEqual(by['neurons.me'].domains, ['neurons.me', 'www.neurons.me'], 'domains pointing at app:<name>, any case');
+  assert.equal(by['neurons.me'].releaseOnThisMachine, true);
+  assert.equal(by.polls.releaseOnThisMachine, false, 'v7 is not here: the panel says so');
+  assert.equal(by.fulltrailer.releaseOnThisMachine, null, 'a process app has no release on disk');
+  assert.equal(by['neurons.me'].folder, undefined, 'no folder for the public view');
+  assert.equal(pub.notServed.length, view.notServed.length, 'what is not served, with its reason');
+  const admin = describeApps(view, sites, domains, { withFolders: true });
+  assert.equal(admin.apps.find((a) => a.name === 'neurons.me')!.folder, path.join(sites, 'neurons.me', 'r2'), 'an admin sees the folder');
+  assert.equal(admin.apps.find((a) => a.name === 'polls')!.folder, undefined, 'never a folder that is not there');
+}
+{
+  const { classifyRoute } = await import('../src/gateway/adminGate.mjs');
+  assert.equal(classifyRoute('GET', '/apps-tree'), 'public', 'the tree is public: anyone may read what it declares');
+}
+{
+  const { appState } = await import('../src/htmls/Netget-REACT/frontend_local/src/components/treeAppsState.js');
+  assert.equal(appState({ releaseOnThisMachine: true }).label, 'live');
+  assert.equal(appState({ releaseOnThisMachine: false }).label, 'release missing here');
+  assert.equal(appState({ releaseOnThisMachine: null }).label, 'process');
+}
 
 // ── the routing table ────────────────────────────────────────────────────────────────────────────────────────────────
 await generateDomainMap({

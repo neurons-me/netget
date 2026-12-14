@@ -119,3 +119,40 @@ export function releaseFolder(app: TreeApp, sites: string): string | null {
   if (path.dirname(path.dirname(folder)) !== path.resolve(sites)) return null;
   return fs.existsSync(path.join(folder, 'index.html')) ? folder : null;
 }
+
+/** One row of the panel's Apps view: what the tree declares, plus this machine's facts about it. */
+export interface AppRow {
+  name: string;
+  entry: AppEntry;
+  title?: string;
+  release?: string;
+  owner: string;
+  source: 'root' | 'node';
+  /** For a file app: whether its live release is on this machine (not served when false). null for a process app. */
+  releaseOnThisMachine: boolean | null;
+  /** The domains whose target is `app:<name>`. */
+  domains: string[];
+  /** The release folder, only for a caller that may read the gateway's configuration. */
+  folder?: string;
+}
+
+/** Pure: the tree's view, where releases are, and the domains this gateway serves. */
+export function describeApps(view: AppTreeView, sites: string, domains: ReadonlyArray<{ domain?: string; target?: string }>,
+  options: { withFolders?: boolean } = {}): { apps: AppRow[]; notServed: TreeAppNotServed[] } {
+  const pointing = (name: string) => domains
+    .filter((d) => d?.domain && /^app:(.+)$/i.exec(String(d.target ?? '').trim())?.[1].trim().toLowerCase() === name)
+    .map((d) => String(d.domain)).sort();
+  const apps = view.served.map((a): AppRow => {
+    const folder = releaseFolder(a, sites);
+    return {
+      name: a.name, entry: a.entry,
+      ...(a.title ? { title: a.title } : {}),
+      ...(a.release ? { release: a.release } : {}),
+      owner: a.owner, source: a.source,
+      releaseOnThisMachine: FILE_ENTRIES.includes(a.entry) ? folder !== null : null,
+      domains: pointing(a.name),
+      ...(options.withFolders && folder ? { folder } : {}),
+    };
+  });
+  return { apps, notServed: view.notServed };
+}

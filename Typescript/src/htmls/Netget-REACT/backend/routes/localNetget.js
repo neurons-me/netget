@@ -22,7 +22,8 @@ import {
     deleteDomain,
     sanitizeOwnerLabel,
 } from "../../../../kernel/domainStore.ts";
-import { readDomains, readDomain } from "../../../../runtime/domainRead.ts";
+import { readDomains, readDomain, monadTreeReader } from "../../../../runtime/domainRead.ts";
+import { readAppTree, describeApps, sitesDir } from "../../../../runtime/appTree.ts";
 import { getNetgetMonadOrigin, getGatewayRootNamespace } from "../../../../kernel/netgetMonadProcess.ts";
 import { resolveSurface } from "../../../../kernel/topologyResolver.ts";
 import { loadOrCreateXConfig } from "../../../../modules/NetGetX/config/xConfig.ts";
@@ -756,6 +757,24 @@ router.get('/domains', async (req, res) => {
     if (!rows) return;
     const domains = (await mayReadGatewayConfig(req)) ? rows : rows.map(publicDomainView);
     res.json({ success: true, domains, count: domains.length });
+});
+
+// The apps declared in the tree (docs/AppsInTheTree.md): the root's own and the ones it approved, with what this machine
+// knows about each (is the live release here, which domains point at it). Public, as the tree is; the release folder on
+// disk only for a session that may read the gateway's configuration. A tree that cannot be read is an error, never an
+// empty list.
+router.get('/apps-tree', async (req, res) => {
+    let root, view;
+    try {
+        const reader = await monadTreeReader();
+        root = reader.root;
+        view = await readAppTree(root, reader.read);
+    } catch (error) {
+        return res.status(502).json({ error: 'The gateway could not read its apps.', code: 'TREE_UNREADABLE', detail: error instanceof Error ? error.message : String(error) });
+    }
+    const domains = await readDomains().catch(() => []);
+    const out = describeApps(view, sitesDir(getNetgetDataDir()), domains, { withFolders: await mayReadGatewayConfig(req) });
+    res.json({ success: true, root, ...out });
 });
 
 // Which namespace this netget instance's own monad is designated as —

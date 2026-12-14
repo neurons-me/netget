@@ -1,7 +1,8 @@
 // netget/src/modules/NetGetX/Domains/viewNginxConfig.ts
 import chalk from 'chalk';
 import { loadXConfig, XConfig } from '../config/xConfig.ts';
-import { getDomainByName, DomainRecord } from '../../../kernel/domainStore.js';
+import type { DomainRecord } from '../../../kernel/domainStore.js';
+import { readDomain } from '../../../runtime/domainRead.js';
 
 /**
  * Views the NGINX configuration for a domain by displaying the configuration from the database.
@@ -18,7 +19,7 @@ const viewNginxConfig = async (domain: string): Promise<void> => {
             // Still try to get from database
         }
 
-        const dbDomainConfig: DomainRecord | null = await getDomainByName(domain);
+        const dbDomainConfig: DomainRecord | null = (await readDomain(domain)) as DomainRecord | undefined ?? null;
         
         if (!dbDomainConfig) {
             console.log(chalk.red(`Domain ${domain} not found in database.`));

@@ -489,21 +489,54 @@ program
     }
   });
 
-program
-  .command('migrate-legacy-domains')
-  .description('One-time migration: copy every row from the legacy sqlite domains table into the kernel-backed domain store, then regenerate the domain-map. Safe to re-run (upserts).')
-  .option('--sqlite-path <path>', 'Path to the legacy domains.db', `${process.env.NETGET_DATA_DIR || (process.platform === 'linux' ? '/opt/.get' : '')}/domains.db`)
-  .action(async (opts: { sqlitePath: string }) => {
-    try {
-      const { migrateLegacyDomains } = await import('./modules/NetGetX/Domains/migrateLegacyDomains.ts');
-      const result = await migrateLegacyDomains(opts.sqlitePath);
-      console.log(result.ok ? chalk.green(result.message) : chalk.yellow(result.message));
-      process.exit(result.ok ? 0 : 1);
-    } catch (err: any) {
-      console.error(chalk.red(`migrate-legacy-domains failed: ${err instanceof Error ? err.message : String(err)}`));
+async function domainsMigrateAction(opts: { fromSqlite?: string; apply?: boolean; user?: string }) {
+  try {
+    const { runDomainsMigrate, describeMigrationPlan } = await import('./runtime/domainsMigrate.js');
+    const { getNetgetMonadOrigin, getGatewayRootNamespace } = await import('./kernel/netgetMonadProcess.js');
+    const { readFromMonad } = await import('./kernel/monadHttpClient.js');
+    const origin = await getNetgetMonadOrigin();
+    const root = getGatewayRootNamespace();
+    const readLegacy = opts.fromSqlite
+      ? async () => (await import('./modules/NetGetX/Domains/migrateLegacyDomains.js')).readSqliteLegacyRows(opts.fromSqlite!)
+      : async () => (await (await import('./kernel/domainStore.js')).getDomains()) as any[];
+    const readRootDomains = async () => ((await readFromMonad(origin, root, 'netget.domains')).value ?? {}) as Record<string, unknown>;
+    const plan = (await runDomainsMigrate({ root, readLegacy, readRootDomains })).plan;
+    console.log(chalk.cyan(`\n  ${root}: from ${opts.fromSqlite ? opts.fromSqlite : 'the old store (users.*.domains)'}\n`));
+    for (const line of describeMigrationPlan(plan)) console.log(`  ${line}`);
+    if (!opts.apply) {
+      console.log(chalk.gray(`\n  Nothing written. --apply writes the ${plan.events.length} record(s) above, signed by ${root}'s owner.\n`));
+      return;
+    }
+    if (!plan.events.length) { console.log(chalk.green('\n  Nothing to write.\n')); return; }
+    const { promptOwnerSigner } = await import('./runtime/ownerPrompt.js');
+    const report = await runDomainsMigrate({ root, readLegacy, readRootDomains, origin, apply: true, signer: () => promptOwnerSigner(root, opts.user) });
+    const applied = report.applied!;
+    if (applied.ok) console.log(chalk.green(`\n  Moved and read back: ${applied.verified.join(', ')}\n`));
+    else {
+      console.error(chalk.red(`\n  Not complete${applied.error ? `: ${applied.error}` : ''}. Missing after read-back: ${applied.missing.join(', ') || '-'}\n`));
       process.exit(1);
     }
-  });
+  } catch (err: any) {
+    console.error(chalk.red(`domains-migrate failed: ${err instanceof Error ? err.message : String(err)}`));
+    process.exit(1);
+  }
+}
+
+program
+  .command('domains-migrate')
+  .description("Move the old domain records into the root's tree. Shows the plan; --apply writes it signed by the root's owner and reads it back.")
+  .option('--from-sqlite <path>', 'Read a pre-.me sqlite domains.db instead of the old kernel store')
+  .option('--apply', 'Write the planned records (asks for the root owner\'s password)')
+  .option('--user <username>', "The root owner's username (asked when omitted)")
+  .action(domainsMigrateAction);
+
+program
+  .command('migrate-legacy-domains')
+  .description('Same as `domains-migrate --from-sqlite <path>`: moves a pre-.me sqlite domains.db into the tree.')
+  .option('--sqlite-path <path>', 'Path to the legacy domains.db', `${process.env.NETGET_DATA_DIR || (process.platform === 'linux' ? '/opt/.get' : '')}/domains.db`)
+  .option('--apply', 'Write the planned records (asks for the root owner\'s password)')
+  .option('--user <username>', "The root owner's username (asked when omitted)")
+  .action((opts: { sqlitePath: string; apply?: boolean; user?: string }) => domainsMigrateAction({ fromSqlite: opts.sqlitePath, apply: opts.apply, user: opts.user }));
 
 program
   .command('frontend-mode [mode]')

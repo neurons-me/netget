@@ -3,121 +3,90 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { installMonadOriginGuard } from '../src/kernel/testing/monadOriginGuard.ts';
-import { reservePort } from '../src/kernel/testing/reservePort.ts';
 
-// Coverage for migrateLegacyDomains(): a deployment can have its real domain
-// config sitting entirely in the legacy sqlite table while
-// generateDomainMap() (runtime/domainMap.ts) only ever reads the kernel —
-// this is the one-time bridge. Builds a throwaway sqlite fixture (via the
-// sqlite3 CLI, same schema utils_sqlite3.ts creates) with the CLI, migrates
-// it, then checks the rows landed in the kernel AND that the regenerated
-// domain-map.json reflects them.
+// The pre-.me sqlite `domains` table moves to the root's tree, not to the old kernel store: migrateLegacyDomains.ts
+// only reads it, and runtime/domainsMigrate.ts plans (and, with --apply, writes signed). The signed write against a
+// real monad is covered by signed-tree-write-monad-e2e.test.ts; this covers reading the file and the plan.
 
-process.env.NETGET_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'netget-migrate-data-'));
+if (spawnSync('sqlite3', ['-version']).status !== 0) {
+  console.log('migrate-legacy-domains: skipped (no sqlite3 CLI on this machine)');
+  process.exit(0);
+}
 
 const sqlitePath = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'netget-migrate-sqlite-')), 'domains.db');
+const sql = `
+  CREATE TABLE domains (
+    domain TEXT PRIMARY KEY, subdomain TEXT, email TEXT, sslMode TEXT,
+    sslCertificate TEXT, sslCertificateKey TEXT, target TEXT, type TEXT,
+    projectPath TEXT, rootDomain TEXT, owner TEXT, nginxConfig TEXT
+  );
+  INSERT INTO domains (domain, email, sslMode, sslCertificate, sslCertificateKey, target, type, owner)
+  VALUES ('legacy-one.example', 'admin@neurons.me', 'letsencrypt', '/etc/letsencrypt/live/legacy-one.example/fullchain.pem', '/etc/letsencrypt/live/legacy-one.example/privkey.pem', '127.0.0.1:8181', 'server', 'netget');
+  INSERT INTO domains (domain, email, sslMode, target, type) VALUES ('legacy-two.example', 'admin@neurons.me', 'none', '127.0.0.1:8182', 'server');
+  INSERT INTO domains (domain, email, sslMode, target, type, owner) VALUES ('legacy-bareport.example', 'admin@neurons.me', 'none', '8181', 'server', 'netget');
+  INSERT INTO domains (domain, target, type, owner) VALUES ('someone-else.example', '127.0.0.1:9000', 'server', 'ana');
+  INSERT INTO domains (domain, target, type) VALUES ('same.example', '127.0.0.1:7000', 'server');
+  INSERT INTO domains (domain, target, type) VALUES ('conflict.example', '127.0.0.1:7001', 'server');
+  INSERT INTO domains (domain, target) VALUES ('notype.example', '127.0.0.1:7002');
+  INSERT INTO domains (domain) VALUES ('');
+`;
+const made = spawnSync('sqlite3', [sqlitePath], { input: sql, encoding: 'utf8' });
+if (made.status !== 0) throw new Error(made.stderr || `sqlite3 fixture setup failed (exit ${made.status})`);
 
-function createLegacyDb(): void {
-    const sql = `
-        CREATE TABLE domains (
-            domain TEXT PRIMARY KEY, subdomain TEXT, email TEXT, sslMode TEXT,
-            sslCertificate TEXT, sslCertificateKey TEXT, target TEXT, type TEXT,
-            projectPath TEXT, rootDomain TEXT, owner TEXT, nginxConfig TEXT
-        );
-        INSERT INTO domains (domain, email, sslMode, sslCertificate, sslCertificateKey, target, type, owner)
-        VALUES ('legacy-one.example', 'admin@neurons.me', 'letsencrypt', '/etc/letsencrypt/live/legacy-one.example/fullchain.pem', '/etc/letsencrypt/live/legacy-one.example/privkey.pem', '127.0.0.1:8181', 'server', 'owner-a');
-        INSERT INTO domains (domain, email, sslMode, target, type, owner)
-        VALUES ('legacy-two.example', 'admin@neurons.me', 'none', '127.0.0.1:8182', 'server', 'owner-b');
-        INSERT INTO domains (domain, email, sslMode, target, type, owner)
-        VALUES ('legacy-bareport.example', 'admin@neurons.me', 'none', '8181', 'server', 'owner-c');
-        INSERT INTO domains (domain) VALUES ('');
-    `;
-    const r = spawnSync('sqlite3', [sqlitePath], { input: sql, encoding: 'utf8' });
-    if (r.status !== 0) throw new Error(r.stderr || `sqlite3 fixture setup failed (exit ${r.status})`);
-}
+const { readSqliteLegacyRows } = await import('../src/modules/NetGetX/Domains/migrateLegacyDomains.ts');
+const { runDomainsMigrate, describeMigrationPlan } = await import('../src/runtime/domainsMigrate.ts');
 
-createLegacyDb();
+// ── reading the file ──
+const rows = readSqliteLegacyRows(sqlitePath);
+assert.equal(rows.length, 7, 'the blank-domain row is not a record');
+const byName = Object.fromEntries(rows.map((r) => [r.domain, r]));
+assert.deepEqual(byName['legacy-one.example'], { domain: 'legacy-one.example', type: 'server', target: '127.0.0.1:8181', owner: 'netget' },
+  'only what an owner declares is carried: certificate paths, email and sslMode stay out of the tree');
+assert.equal(byName['legacy-bareport.example'].target, '127.0.0.1:8181', 'a bare port becomes 127.0.0.1:<port> (proxy_pass needs host:port)');
+assert.equal(byName['legacy-two.example'].owner, undefined, 'no owner: the installation\'s');
 
-// migrateLegacyDomains()/getDomainByName() (kernel/domainStore.ts) always
-// resolve a real monad via getNetgetMonadOrigin() -- no injectable test
-// double for this path, so this is necessarily a real integration test
-// against a disposable monad, NEVER the real 'netget'-named one — see
-// gateway-setup-session.test.ts's own header comment for the incident
-// this isolation convention exists to prevent. NETGET_MONAD_NAME is set
-// before any import that could resolve one.
-const TEST_MONAD_NAME = `migrate-legacy-domains-test-${process.pid}-${Date.now()}`;
-process.env.NETGET_MONAD_NAME = TEST_MONAD_NAME;
+// ── the plan against what the root already holds ──
+const ROOT = 'gw.test';
+const rootDomains = { same__DOT__example: { type: 'server', target: '127.0.0.1:7000' }, conflict__DOT__example: { type: 'server', target: '127.0.0.1:9999' } };
+let writes = 0;
+const report = await runDomainsMigrate({
+  root: ROOT,
+  readLegacy: async () => rows,
+  readRootDomains: async () => rootDomains,
+  write: async () => { writes += 1; return { ok: true, status: 200, body: null }; },
+});
+assert.equal(writes, 0, 'without apply nothing is written');
+assert.equal(report.applied, undefined);
+const plan = report.plan;
+assert.deepEqual(plan.events.map((e) => [e.namespace, e.path, e.data]), [
+  [ROOT, 'netget.domains.legacy-bareport__DOT__example', { type: 'server', target: '127.0.0.1:8181' }],
+  [ROOT, 'netget.domains.legacy-one__DOT__example', { type: 'server', target: '127.0.0.1:8181' }],
+  [ROOT, 'netget.domains.legacy-two__DOT__example', { type: 'server', target: '127.0.0.1:8182' }],
+]);
+assert.deepEqual(plan.same, ['same.example']);
+assert.deepEqual(plan.conflicts.map((c) => c.domain), ['conflict.example'], 'a different record in the tree is never overwritten');
+assert.deepEqual(plan.needsOwner, [{ domain: 'someone-else.example', owner: 'ana' }], "another owner's domain goes to their node, signed by them");
+assert.deepEqual(plan.skipped.map((s) => s.domain), ['notype.example']);
+const text = describeMigrationPlan(plan).join('\n');
+assert.match(text, /To write \(3\)/);
+assert.match(text, /! conflict\.example/);
+assert.match(text, /~ someone-else\.example\s+\(ana\)/);
 
-const { migrateLegacyDomains } = await import('../src/modules/NetGetX/Domains/migrateLegacyDomains.ts');
-const { getDomainByName } = await import('../src/kernel/domainStore.ts');
-const { getDomainMapPath } = await import('../src/runtime/domainMap.ts');
-const { startNetgetMonad, getNetgetMonadOrigin } = await import('../src/kernel/netgetMonadProcess.ts');
-const { readMonadRecord, deleteMonadProcess } = await import('monad.ai');
+// ── apply: needs the signer and the origin; the signer must be the root's ──
+await assert.rejects(runDomainsMigrate({ root: ROOT, readLegacy: async () => rows, readRootDomains: async () => rootDomains, apply: true }), /root owner/);
+const notRoot = { namespace: `ana.${ROOT}`, identityHash: 'x', publicKey: 'y', sign: async () => 'z' };
+await assert.rejects(runDomainsMigrate({
+  root: ROOT, readLegacy: async () => rows, readRootDomains: async () => rootDomains, apply: true, origin: 'http://m', signer: async () => notRoot,
+}), /belong to gw\.test/);
 
-// Reserve the exact port THIS monad will use, and arm the guard for it
-// BEFORE calling startNetgetMonad() at all -- closes the window a guard
-// armed only after the fact would leave open during monad.ai's own
-// startup health probe. Nothing this process does from this line on is
-// unobserved.
-const reservedPort = await reservePort();
-const expectedOrigin = `http://127.0.0.1:${reservedPort}`;
-const originGuard = installMonadOriginGuard([expectedOrigin]);
+// apply with a refusing monad: nothing reported as moved
+const refused = await runDomainsMigrate({
+  root: ROOT, readLegacy: async () => rows, readRootDomains: async () => rootDomains, apply: true, origin: 'http://m',
+  signer: async () => ({ ...notRoot, namespace: ROOT }),
+  write: async () => ({ ok: false, status: 403, body: { error: 'NAMESPACE_WRITE_FORBIDDEN' } }),
+});
+assert.equal(refused.applied?.ok, false);
+assert.match(String(refused.applied?.error), /403/);
+assert.deepEqual(refused.applied?.verified, []);
 
-const startStatus = await startNetgetMonad({ port: reservedPort });
-assert.ok(startStatus.running, `isolated test monad must actually start: ${startStatus.message}`);
-
-// Real isolation check, not just trust in the env var — see
-// domain-map-ssl-inclusion.test.ts's identical comment for the full
-// reasoning.
-const ownRecord = await readMonadRecord(TEST_MONAD_NAME);
-assert.ok(ownRecord, 'the disposable monad must be registered under its own unique name');
-assert.equal(ownRecord!.port, reservedPort, 'the disposable monad must have landed on the exact port reserved for it');
-const resolvedOrigin = await getNetgetMonadOrigin();
-assert.equal(resolvedOrigin, expectedOrigin, 'getNetgetMonadOrigin() must resolve to THIS test\'s own disposable monad');
-const realRecord = await readMonadRecord('netget').catch(() => null);
-if (realRecord) {
-  assert.notEqual(ownRecord!.port, realRecord.port, 'must never resolve to the real ambient "netget" monad\'s port');
-}
-
-try {
-  // ── First run: migrates both real rows, skips the blank-domain row ────────
-  const result = await migrateLegacyDomains(sqlitePath);
-  assert.equal(result.ok, true, result.message);
-  assert.equal(result.migrated, 3);
-  assert.equal(result.skipped, 1);
-  assert.equal(result.errors.length, 0);
-
-  const one = await getDomainByName('legacy-one.example');
-  assert.equal(one?.target, '127.0.0.1:8181');
-  assert.equal(one?.type, 'server');
-  assert.equal(one?.sslCertificate, '/etc/letsencrypt/live/legacy-one.example/fullchain.pem');
-  assert.equal(one?.owner, 'owner-a');
-
-  const two = await getDomainByName('legacy-two.example');
-  assert.equal(two?.target, '127.0.0.1:8182');
-
-  // A bare-port target ("8181", no host) breaks proxy_pass construction
-  // downstream ("http://" .. target -> "http://8181", a 502 for every
-  // request) — must be normalized to 127.0.0.1:<port> during migration.
-  const bareport = await getDomainByName('legacy-bareport.example');
-  assert.equal(bareport?.target, '127.0.0.1:8181', 'bare-port target must be normalized to host:port');
-
-  // ── domain-map.json regenerated with both, real cert path preserved ───────
-  const map = JSON.parse(fs.readFileSync(getDomainMapPath(), 'utf8'));
-  assert.ok(map.domains['legacy-one.example'], 'domain-map must include the migrated domain');
-  assert.equal(map.domains['legacy-one.example'].ssl.enabled, true);
-  assert.equal(map.domains['legacy-one.example'].ssl.cert, '/etc/letsencrypt/live/legacy-one.example/fullchain.pem');
-  assert.equal(map.domains['legacy-two.example'].ssl.enabled, false, 'sslMode=none must not fabricate an ssl block');
-
-  // ── Re-running is safe: upserts instead of "already exists" errors ────────
-  const secondRun = await migrateLegacyDomains(sqlitePath);
-  assert.equal(secondRun.ok, true, secondRun.message);
-  assert.equal(secondRun.migrated, 3);
-  assert.equal(secondRun.errors.length, 0);
-
-  console.log('migrate-legacy-domains ok');
-} finally {
-  originGuard.uninstall();
-  await deleteMonadProcess(TEST_MONAD_NAME).catch(() => {});
-}
+console.log('migrate-legacy-domains ok');

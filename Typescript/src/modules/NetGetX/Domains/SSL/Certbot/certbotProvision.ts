@@ -20,7 +20,7 @@ import fs from 'fs';
 import path from 'path';
 import chalk from 'chalk';
 import { getNetgetDataDir } from '../../../../../utils/netgetPaths.js';
-import { updateSSLCertificatePaths, getDomainByName } from '../../../../../kernel/domainStore.js';
+import { updateSSLCertificatePaths } from '../../../../../kernel/domainStore.js';
 import { generateDomainMap, reloadNginx } from '../../../../../runtime/domainMap.js';
 import { detectOpenRestyLayout, getWorkerUsername } from '../../../OpenResty/platformDetect.ts';
 
@@ -250,8 +250,8 @@ export async function provisionCert(
  * Called by the deploy hook and also available as a standalone "sync" command.
  */
 export async function syncCertsFromLetsEncrypt(): Promise<void> {
-    const { getDomains } = await import('../../../../../kernel/domainStore.js');
-    const domains = await getDomains();
+    const { readDomains } = await import('../../../../../runtime/domainRead.js');
+    const domains = await readDomains();
     let synced = 0;
 
     for (const rec of domains) {
@@ -259,7 +259,8 @@ export async function syncCertsFromLetsEncrypt(): Promise<void> {
         const certPath = getLetsEncryptCertPath(rec.domain);
         const keyPath  = getLetsEncryptKeyPath(rec.domain);
         if (fs.existsSync(certPath) && fs.existsSync(keyPath)) {
-            if (rec.sslCertificate !== certPath || rec.sslCertificateKey !== keyPath) {
+            // A tree domain takes its certificate from disk (domainRead.ts): there is no record to update.
+            if (rec.source === 'legacy' && (rec.sslCertificate !== certPath || rec.sslCertificateKey !== keyPath)) {
                 await updateSSLCertificatePaths(rec.domain, certPath, keyPath);
                 console.log(chalk.green(`  synced: ${rec.domain}`));
                 synced++;

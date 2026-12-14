@@ -55,6 +55,7 @@ import {
 import { deriveCleakerNodeFromMe, fetchGatewayHostname, signedRequest } from 'this.gui/cleaker';
 import { useRegisterGuiNode } from 'this.gui';
 import { useOptionalSeedSessionContext } from 'this.gui/react';
+import { domainWriter, domainRecord, writeDomain, removeDomain, refreshRouting, checkConnections, checkRoute } from '../utils/domainWrites.js';
 
 // ─── API helpers ─────────────────────────────────────────────────────────────
 
@@ -89,16 +90,38 @@ async function fetchDomains(ctx) {
     return Array.isArray(data.domains) ? data.domains : [];
 }
 
-async function addDomain(ctx, { domain, target, type, email }) {
-    const res = await gwFetch(ctx, '/add-domain', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ domain, target, type, email }),
-    });
-    if (isRefusal(res)) throw new Error(refusalMessage('add-domain'));
-    const data = await parseJsonResponse(res);
-    if (!res.ok) throw new Error(data.error ?? `${res.status}`);
-    return data;
+// Writes are signed by whoever is signed in, in the tree (utils/domainWrites.js): ctx.writer says who that is, or why
+// nobody can write here. The root's own write is served once the routing table is rebuilt; a node's write is a
+// declaration the root approves. The gateway's server writes no domain.
+function writerOrThrow(ctx, row) {
+    if (!ctx.writer || !ctx.writer.ok) throw new Error(ctx.writer?.message || 'No hay una sesión que pueda firmar aquí.');
+    // A row a node holds (approved from that node) is changed in that node, by it; the root's own rows and old-store
+    // rows by whoever holds the root (the monad refuses anyone else).
+    const holder = row && row.source === 'node' ? String(row.owner || '').toLowerCase() : null;
+    if (holder && holder !== ctx.writer.namespace) {
+        throw new Error(`${row.domain} lo tiene ${holder}; tu sesión (${ctx.writer.namespace}) no lo cambia.`);
+    }
+    return ctx.writer;
+}
+
+async function afterSignedWrite(ctx, written) {
+    if (written.where !== 'root') {
+        return { declared: true, message: `Declarado en ${written.namespace}: tu sesión no tiene ${ctx.rootNamespace}. Se sirve cuando ${ctx.rootNamespace} lo apruebe.` };
+    }
+    try {
+        await refreshRouting((path, init) => gwFetch(ctx, path, init));
+    } catch (err) {
+        // The write is done and signed; only the router's copy is behind. It catches up on the next sync.
+        return { declared: false, message: `Guardado en el árbol. La tabla de rutas no se reconstruyó ahora (${err.message}); se actualiza en la próxima sincronización.` };
+    }
+    return { declared: false };
+}
+
+async function addDomain(ctx, { domain, target, type }) {
+    const writer = writerOrThrow(ctx);
+    const route = checkRoute(type, target);
+    if (!route.ok) throw new Error(route.message);
+    return afterSignedWrite(ctx, await writeDomain(writer, domain, domainRecord({ type: route.type, target: route.target })));
 }
 
 async function provisionCert(ctx, { domain, email }) {
@@ -113,49 +136,28 @@ async function provisionCert(ctx, { domain, email }) {
     return data;
 }
 
-async function deleteDomain(ctx, domain) {
-    const res = await gwFetch(ctx, '/delete-domain', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ domain }),
-    });
-    if (isRefusal(res)) throw new Error(refusalMessage('delete-domain'));
-    const data = await parseJsonResponse(res);
-    if (!res.ok) throw new Error(data.error ?? `${res.status}`);
-    return data;
+async function deleteDomain(ctx, row) {
+    const writer = writerOrThrow(ctx, row);
+    return afterSignedWrite(ctx, await removeDomain(writer, row.domain));
 }
 
-// Changes where a door points. The same record: nothing is created, no identity, no namespace, no data copied.
-async function updateDomainRoute(ctx, { domain, type, target }) {
-    const res = await gwFetch(ctx, '/update-domain', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ domain, updatedFields: { type, target } }),
-    });
-    if (isRefusal(res)) throw new Error(refusalMessage('update-domain'));
-    const data = await parseJsonResponse(res);
-    if (!res.ok) throw new Error(data.error ?? `${res.status}`);
-    return data;
+// Changes where a door points. The same record: its connections and identity stay as they are.
+async function updateDomainRoute(ctx, { row, type, target }) {
+    const writer = writerOrThrow(ctx, row);
+    const route = checkRoute(type, target);
+    if (!route.ok) throw new Error(route.message);
+    return afterSignedWrite(ctx, await writeDomain(writer, row.domain, domainRecord({ type: route.type, target: route.target, connections: row.connections, identity: row.identity })));
 }
 
 // Declares the connections of a door: path prefixes served by the app's own server on another port (the door's main
 // destination keeps answering everything else). The same route as the other fields of the door, replacing the list;
 // the store's rules answer (reserved prefixes, ports, duplicates) and a list with a bad entry is refused as a whole.
-async function updateDoorConnections(ctx, { domain, connections }) {
-    const res = await gwFetch(ctx, '/update-domain', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ domain, updatedFields: { connections } }),
-    });
-    if (isRefusal(res)) throw new Error(refusalMessage('update-domain'));
-    const data = await parseJsonResponse(res);
-    if (!res.ok) throw new Error(data.error ?? `${res.status}`);
-    // A gateway that does not carry connections answers success and writes nothing (it ignores the field): without the
-    // list in the answer there is no proof that anything was declared, and saying "saved" would be false.
-    if (!Array.isArray(data.connections)) {
-        throw new Error('Este gateway todavía no acepta conexiones (su backend es anterior a esta función): no se guardó nada.');
-    }
-    return data.connections;
+async function updateDoorConnections(ctx, { row, connections }) {
+    const writer = writerOrThrow(ctx, row);
+    const checked = checkConnections(connections);
+    if (!checked.ok) throw new Error(checked.message);
+    await afterSignedWrite(ctx, await writeDomain(writer, row.domain, domainRecord({ type: row.type, target: row.target, connections: checked.connections, identity: row.identity })));
+    return checked.connections;
 }
 
 // The apps registered with this gateway (live ones), to point a door at by name.
@@ -464,9 +466,9 @@ function AddDomainDialog({ open, onClose, onSuccess, apps, appsError, ctx }) {
         setSaving(true);
         setError(null);
         try {
-            await addDomain(ctx, { domain: form.domain.trim(), type: fields.type, target: fields.target, email: form.email });
+            const result = await addDomain(ctx, { domain: form.domain.trim(), type: fields.type, target: fields.target });
             setForm(EMPTY_FORM);
-            onSuccess();
+            onSuccess(result);
             onClose();
         } catch (err) {
             setError(err.message);
@@ -544,7 +546,7 @@ function ChangeDestinationDialog({ row, open, onClose, onSuccess, apps, appsErro
         setSaving(true);
         setError(null);
         try {
-            await updateDomainRoute(ctx, { domain: row.domain, type: fields.type, target: fields.target });
+            await updateDomainRoute(ctx, { row, type: fields.type, target: fields.target });
             onSuccess(row.domain);
             onClose();
         } catch (err) {
@@ -612,7 +614,7 @@ function ConnectionsDialog({ row, open, onClose, onSuccess, ctx }) {
         setSaving(true);
         setError(null);
         try {
-            const declared = await updateDoorConnections(ctx, { domain: row.domain, connections: parsed.connections });
+            const declared = await updateDoorConnections(ctx, { row, connections: parsed.connections });
             onSuccess(row.domain, declared);
             onClose();
         } catch (err) {
@@ -940,6 +942,25 @@ export default function Domains() {
 
     const session = verified === true ? candidateSession : null;
 
+    // Who signs a domain write here (utils/domainWrites.js): the .me session of this page's link, for THIS gateway's
+    // root or a node of it. A gateway added by address is another monad: this session does not write there.
+    const [rootNamespace, setRootNamespace] = useState(null);
+    useEffect(() => {
+        let cancelled = false;
+        setRootNamespace(null);
+        if (!gateway) return undefined;
+        gwFetch({ gateway, token: null }, '/main-server-namespace', { headers: { Accept: 'application/json' } })
+            .then((res) => (res.ok ? res.json() : null))
+            .then((data) => { if (!cancelled) setRootNamespace(data?.namespace ? String(data.namespace) : null); })
+            .catch(() => { if (!cancelled) setRootNamespace(null); });
+        return () => { cancelled = true; };
+    }, [gateway]);
+    const writer = useMemo(() => (gateway?.local
+        ? domainWriter(seedCtx, rootNamespace)
+        : { ok: false, reason: 'REMOTE', message: 'Los dominios de un gateway añadido por dirección se escriben con una sesión de ese gateway.' }),
+    [gateway, seedCtx, seedCtx?.authenticated, seedCtx?.semanticNamespace, seedCtx?.session, rootNamespace]);
+    const writeCtx = useMemo(() => ({ ...ctx, writer, rootNamespace }), [ctx, writer, rootNamespace]);
+
     const probe = useCallback(async () => {
         if (!gateway) return;
         const mine = scopeKey(gateway, sessionToken);
@@ -1025,7 +1046,7 @@ export default function Domains() {
         setDeleting(domain);
         setDeleteError(null);
         try {
-            await deleteDomain(ctx, domain);
+            await deleteDomain(writeCtx, domains.find((d) => d.domain === domain) || { domain });
             setNotice(here()
                 ? `${domain} desconectado. Sus archivos y la app a la que apuntaba siguen donde estaban.`
                 : `${domain} desconectado en ${where}.`);
@@ -1264,10 +1285,10 @@ export default function Domains() {
             <AddDomainDialog
                 open={addOpen}
                 onClose={() => setAddOpen(false)}
-                onSuccess={reload}
+                onSuccess={(result) => { if (result?.message) setNotice(result.message); reload(); }}
                 apps={apps}
                 appsError={appsError}
-                ctx={ctx}
+                ctx={writeCtx}
             />
             <ChangeDestinationDialog
                 row={changeOpen}
@@ -1276,14 +1297,14 @@ export default function Domains() {
                 onSuccess={handleDestinationChanged}
                 apps={apps}
                 appsError={appsError}
-                ctx={ctx}
+                ctx={writeCtx}
             />
             <ConnectionsDialog
                 row={connectionsOpen}
                 open={!!connectionsOpen}
                 onClose={() => setConnectionsOpen(null)}
                 onSuccess={handleConnectionsSaved}
-                ctx={ctx}
+                ctx={writeCtx}
             />
             <DisconnectDialog
                 row={disconnectOpen}

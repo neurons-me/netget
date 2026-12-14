@@ -266,6 +266,23 @@ try {
     const map = JSON.parse(fs.readFileSync(mapPath, 'utf8'));
     assert.equal(map.domains?.['bob-new-key.test']?.target ?? map.domains?.['bob-new-key.test']?.root, '127.0.0.1:9100', 'domain-map.json keeps the target the router needs');
   }
+  // POST /domains/refresh: rebuilds the router's map from the tree (+ old store); an admin session asks for it, nobody else
+  for (const headers of [{}, forged, { authorization: 'Bearer nobody' }]) {
+    const r = await send('POST', '/domains/refresh', {}, headers);
+    assert.ok([401, 403].includes(r.status), `refresh without an admin session is refused (got ${r.status})`);
+  }
+  fs.rmSync(mapPath, { force: true });
+  const refreshed = await send('POST', '/domains/refresh', {}, bearer(aliceToken));
+  assert.equal(refreshed.status, 200, 'an admin session with gateway:read rebuilds the map');
+  const refreshedBody: any = await refreshed.json();
+  assert.equal(refreshedBody.success, true);
+  {
+    const map = JSON.parse(fs.readFileSync(mapPath, 'utf8'));
+    assert.equal(refreshedBody.applied, Object.keys(map.domains ?? {}).length, 'the answer counts what the map holds');
+    assert.ok(map.domains?.['bob-new-key.test'], 'the rebuilt map holds the domain again');
+  }
+  const [r1, r2] = await Promise.all([send('POST', '/domains/refresh', {}, bearer(aliceToken)), send('POST', '/domains/refresh', {}, bearer(aliceToken))]);
+  assert.deepEqual([r1.status, r2.status], [200, 200], 'concurrent refreshes share one run');
   // the subdomains listing is projected the same way
   const subs = await (await send('GET', '/domains/bob-new-key.test/subdomains')).json() as any;
   for (const row of subs.subdomains) assert.deepEqual(Object.keys(row).filter((k) => !ALLOWED.includes(k)), []);

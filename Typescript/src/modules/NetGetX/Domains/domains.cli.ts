@@ -4,7 +4,7 @@ import chalk from 'chalk';
 import selectedDomainMenu from './selectedDomain.cli.ts';
 import { isReservedLocalDomain } from './reservedDomains.ts';
 import { addNewDomain, advanceSettings, domainsTable } from './domainsOptions.ts';
-import { getDomains } from '../../../kernel/domainStore.js';
+import { readDomains } from '../../../runtime/domainRead.js';
 
 // Interface for domain row from database
 interface DomainRow {
@@ -33,7 +33,7 @@ interface DomainMenuAnswers {
  * @returns Promesa que se resuelve con la lista de dominios.
  */
 const getDomainsFromDB = async (): Promise<FormattedDomain[]> => {
-    const rows = await getDomains();
+    const rows = await readDomains();
     const rootDomains: RootDomains = {};
 
     rows.forEach(row => {

@@ -1,0 +1,121 @@
+// appTree.ts -- the apps this gateway serves, read from the namespace tree (docs/AppsInTheTree.md).
+//
+//   <root>/netget.apps["x"]          the root's own apps (signed by the root's owner)
+//   <root>/netget.appHosting["x"]    the root's approval of an app declared under a node:
+//                                      { owner: "<node namespace>", configHash: "<sha256 of { entry }>" }
+//   <node>/netget.apps["x"]          the node's declaration (signed by the node's owner, or an executor under its grant)
+//
+// The same shape as domains (domainTree.ts), one level up: a domain says WHERE (a host name), an app says WHAT (a site
+// or a service). A domain points at an app with `app:<name>`. What the tree holds is what the owner declares: the
+// entry kind and, for files, which release is live. Where a release's files are on disk is this machine's fact
+// (sitesDir/<name>/<release>), as certificates are.
+//
+// An approval binds the entry kind, not the release: the root agrees to serve this node's app; publishing a new release
+// is the node's own business. A different entry kind (a static site turned into a server) needs a new approval.
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { escapeDomainKey, unescapeDomainKey, type TreeReader } from './domainTree.js';
+
+export const APP_ENTRIES = ['static', 'dist', 'vite', 'server'] as const;
+export type AppEntry = (typeof APP_ENTRIES)[number];
+/** Entries served from files of a release; the others are processes that register themselves (netget attach). */
+export const FILE_ENTRIES: ReadonlyArray<AppEntry> = ['static', 'dist'];
+
+const APP_NAME = /^[a-z0-9][a-z0-9._-]{0,62}$/;
+const RELEASE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+
+export interface TreeApp {
+  name: string;
+  entry: AppEntry;
+  title?: string;
+  release?: string;
+  monad?: string;
+  source: 'root' | 'node';
+  owner: string;
+}
+export interface TreeAppNotServed {
+  name: string;
+  owner?: string;
+  reason: 'NOT_DECLARED' | 'CONFIG_CHANGED' | 'INVALID_RECORD' | 'ROOT_DECLARES_IT' | 'REMOVED';
+  detail?: string;
+}
+export interface AppTreeView { served: TreeApp[]; notServed: TreeAppNotServed[] }
+
+export const escapeAppKey = escapeDomainKey;
+export const unescapeAppKey = unescapeDomainKey;
+
+/** What an approval binds: the entry kind only (see the header). */
+export function appConfigHash(record: { entry?: unknown }): string {
+  return crypto.createHash('sha256').update(JSON.stringify({ entry: String(record.entry ?? '').trim().toLowerCase() })).digest('hex');
+}
+
+function asBranch(value: unknown): Record<string, unknown> {
+  return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
+}
+
+/** The record an owner may declare, or why it is not one. */
+export function checkAppRecord(name: string, value: unknown):
+  { ok: true; entry: AppEntry; title?: string; release?: string; monad?: string } | { ok: false; detail: string } {
+  if (!APP_NAME.test(name)) return { ok: false, detail: 'name: lowercase letters, digits, dot, hyphen, underscore' };
+  const r = asBranch(value);
+  const entry = String(r.entry ?? '').trim().toLowerCase() as AppEntry;
+  if (!(APP_ENTRIES as readonly string[]).includes(entry)) return { ok: false, detail: `entry is one of: ${APP_ENTRIES.join(', ')}` };
+  const release = r.release === undefined || r.release === null ? undefined : String(r.release);
+  if (release !== undefined && (!RELEASE.test(release) || release.includes('..'))) return { ok: false, detail: 'release: letters, digits, dot, hyphen, underscore' };
+  if (FILE_ENTRIES.includes(entry) && !release) return { ok: false, detail: `a ${entry} app names the release that is live` };
+  return {
+    ok: true,
+    entry,
+    ...(typeof r.title === 'string' && r.title.trim() ? { title: r.title.trim().slice(0, 200) } : {}),
+    ...(release ? { release } : {}),
+    ...(typeof r.monad === 'string' && APP_NAME.test(r.monad) ? { monad: r.monad } : {}),
+  };
+}
+
+export async function readAppTree(root: string, read: TreeReader): Promise<AppTreeView> {
+  const served = new Map<string, TreeApp>();
+  const notServed: TreeAppNotServed[] = [];
+
+  for (const [key, value] of Object.entries(asBranch(await read(root, 'netget/apps')))) {
+    const name = unescapeAppKey(key);
+    if (value === null || value === undefined) { notServed.push({ name, owner: root, reason: 'REMOVED' }); continue; }
+    const checked = checkAppRecord(name, value);
+    if (checked.ok === false) { notServed.push({ name, owner: root, reason: 'INVALID_RECORD', detail: checked.detail }); continue; }
+    served.set(name, { name, source: 'root', owner: root, ...checked });
+  }
+
+  const approvals = asBranch(await read(root, 'netget/appHosting'));
+  for (const key of Object.keys(approvals).sort()) {
+    const name = unescapeAppKey(key);
+    if (approvals[key] === null || approvals[key] === undefined) continue;
+    const approval = asBranch(approvals[key]);
+    const owner = String(approval.owner ?? '').trim().toLowerCase();
+    if (served.has(name)) { notServed.push({ name, owner, reason: 'ROOT_DECLARES_IT' }); continue; }
+    if (!owner) { notServed.push({ name, reason: 'NOT_DECLARED', detail: 'the approval names no owner' }); continue; }
+    const declared = await read(owner, `netget/apps/${escapeAppKey(name)}`);
+    if (declared === undefined || declared === null) { notServed.push({ name, owner, reason: 'NOT_DECLARED' }); continue; }
+    if (appConfigHash(asBranch(declared)) !== String(approval.configHash ?? '')) { notServed.push({ name, owner, reason: 'CONFIG_CHANGED' }); continue; }
+    const checked = checkAppRecord(name, declared);
+    if (checked.ok === false) { notServed.push({ name, owner, reason: 'INVALID_RECORD', detail: checked.detail }); continue; }
+    served.set(name, { name, source: 'node', owner, ...checked });
+  }
+
+  return { served: [...served.values()].sort((a, b) => a.name.localeCompare(b.name)), notServed };
+}
+
+/** Where this machine keeps the releases of file apps: NETGET_SITES_DIR, else <dataDir>/sites. */
+export function sitesDir(dataDir: string): string {
+  return path.resolve(String(process.env.NETGET_SITES_DIR || '').trim() || path.join(dataDir, 'sites'));
+}
+
+/**
+ * The folder a file app's live release is served from, if this machine has it: <sitesDir>/<name>/<release> with an
+ * index.html. A release the tree names but this machine does not have is null, never another release.
+ */
+export function releaseFolder(app: TreeApp, sites: string): string | null {
+  if (!FILE_ENTRIES.includes(app.entry) || !app.release) return null;
+  const folder = path.join(sites, app.name, app.release);
+  if (path.dirname(path.dirname(folder)) !== path.resolve(sites)) return null;
+  return fs.existsSync(path.join(folder, 'index.html')) ? folder : null;
+}

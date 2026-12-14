@@ -3,7 +3,7 @@ import chalk from 'chalk';
 import { logDomainInfo, addSubdomain, editOrDeleteDomain, editOrDeleteSubdomain, linkDevelopmentAppProject } from './domainsOptions.ts';
 import domainSSLConfiguration from './SSL/selfSigned/ssl.cli.ts';
 import { isReservedLocalDomain } from './reservedDomains.ts';
-import { getDomainByName } from '../../../kernel/domainStore.js';
+import { readDomain } from '../../../runtime/domainRead.js';
 import type { DomainRecord } from '../../../kernel/domainStore.js';
 
 // Interface for menu answers
@@ -24,7 +24,7 @@ async function selectedDomainMenu(domain: string): Promise<void> {
             return;
         }
 
-        const domainConfig: DomainRecord | undefined = await getDomainByName(domain);
+        const domainConfig: DomainRecord | undefined = await readDomain(domain);
         if (!domainConfig) {
             console.log(chalk.red(`Domain ${domain} configuration not found.`));
             return;

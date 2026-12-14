@@ -1,7 +1,7 @@
 // netgetSync.ts
 import fs from 'fs/promises';
 import { createWriteStream, createReadStream } from 'fs';
-import { getDomains } from '../../../kernel/domainStore.js';
+import { readDomains } from '../../../runtime/domainRead.js';
 import axios, { AxiosError } from 'axios';
 import FormData from 'form-data';
 import archiver from 'archiver';
@@ -70,7 +70,7 @@ export class NetGetSync {
      * Read local NetGet configuration from SQLite database
      */
     async readLocalConfig(): Promise<DomainConfig[]> {
-        const rows = await getDomains();
+        const rows = await readDomains();
         return rows as unknown as DomainConfig[];
     }
 

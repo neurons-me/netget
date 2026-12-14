@@ -15,7 +15,6 @@ import os from "os";
 import { execFile, execFileSync } from "child_process";
 import { parseLogLine } from "../logParsers.js";
 import {
-    getDomains,
     getDomainByName,
     registerDomain,
     updateDomain,
@@ -23,6 +22,7 @@ import {
     deleteDomain,
     sanitizeOwnerLabel,
 } from "../../../../kernel/domainStore.ts";
+import { readDomains, readDomain } from "../../../../runtime/domainRead.ts";
 import { getNetgetMonadOrigin, getGatewayRootNamespace } from "../../../../kernel/netgetMonadProcess.ts";
 import { resolveSurface } from "../../../../kernel/topologyResolver.ts";
 import { loadOrCreateXConfig } from "../../../../modules/NetGetX/config/xConfig.ts";
@@ -740,8 +740,20 @@ async function mayReadGatewayConfig(req) {
     }
 }
 
+// The domains come from the tree first, the old store for the rest (runtime/domainRead.ts). A tree that cannot be read
+// is an error, never an empty list.
+async function domainsOr502(res) {
+    try {
+        return await readDomains();
+    } catch (error) {
+        res.status(502).json({ error: 'The gateway could not read its domains.', code: 'TREE_UNREADABLE', detail: error instanceof Error ? error.message : String(error) });
+        return null;
+    }
+}
+
 router.get('/domains', async (req, res) => {
-    const rows = await getDomains();
+    const rows = await domainsOr502(res);
+    if (!rows) return;
     const domains = (await mayReadGatewayConfig(req)) ? rows : rows.map(publicDomainView);
     res.json({ success: true, domains, count: domains.length });
 });
@@ -768,7 +780,8 @@ router.get('/main-server-namespace', async (req, res) => {
 
 router.get('/domains/:parent/subdomains', async (req, res) => {
     const parent = req.params.parent;
-    const domains = await getDomains();
+    const domains = await domainsOr502(res);
+    if (!domains) return;
     const full = await mayReadGatewayConfig(req);
     const subdomains = domains
         .filter((d) => d.subdomain === parent && d.domain !== parent)
@@ -776,6 +789,10 @@ router.get('/domains/:parent/subdomains', async (req, res) => {
     res.json({ subdomains });
 });
 
+// TRANSITION (docs/DomainsInTheTree.md, step 8): these routes still write the OLD store (users.*.domains), for the
+// callers that have not moved yet (the CLI menus, the tests that build routing fixtures through them). The panel no
+// longer uses them: it writes signed in the tree and asks /domains/refresh. A name the tree holds always wins over an
+// old record (runtime/domainRead.ts), so nothing written here can override the tree.
 // What a route may point at is decided in ONE place (runtime/routeTargets.ts) and enforced by the store, so no door
 // into the store gets a different answer. The routes here only turn a refusal into a 400 that says why and with what code.
 function refusal(res, error) {
@@ -838,6 +855,29 @@ router.post('/update-domain', async (req, res) => {
     res.json({ success: true, domain: body.domain, ...(declared !== undefined ? { connections: declared } : {}) });
 });
 
+// After a signed write the router's table is rebuilt from the tree. Writes nothing to the tree, only domain-map.json;
+// an admin session asks for it (it reloads routing). Calls that arrive while one runs share its result.
+let refreshing = null;
+router.post('/domains/refresh', async (req, res) => {
+    if (!(await mayReadGatewayConfig(req))) {
+        return res.status(403).json({ error: 'An admin session of this gateway is required.', code: 'ADMIN_REQUIRED' });
+    }
+    if (!refreshing) {
+        refreshing = (async () => {
+            const { generateDomainMap } = await import('../../../../runtime/domainMap.ts');
+            await generateDomainMap();
+            const map = readJson(runtimePath('domain-map.json'));
+            return Object.keys(map?.domains ?? {}).length;
+        })().finally(() => { refreshing = null; });
+    }
+    try {
+        const count = await refreshing;
+        res.json({ success: true, applied: count });
+    } catch (error) {
+        res.status(502).json({ error: 'The routing table was not rebuilt.', code: 'REFRESH_FAILED', detail: error instanceof Error ? error.message : String(error) });
+    }
+});
+
 // What each door is doing now: does its destination answer, is it applied to the router, is TLS configured, can it be
 // opened. Read-only; not a public route (it probes destinations), so it takes the same session as the writes. A state the
 // gateway cannot determine is reported as "unknown", never guessed.
@@ -862,7 +902,8 @@ function inspectFolder(folder) {
 }
 
 router.get('/domains/status', async (req, res) => {
-    const rows = await getDomains();
+    const rows = await domainsOr502(res);
+    if (!rows) return;
     const map = readJson(runtimePath('domain-map.json'));
     const applied = map && map.domains ? new Set(Object.keys(map.domains).map((d) => d.toLowerCase())) : null;
     const registry = readJson(runtimePath('apps.json'));
@@ -900,9 +941,9 @@ router.post('/provision-cert', async (req, res) => {
     if (!email) {
         return res.status(400).json({ error: 'email is required and must be a valid address' });
     }
-    const existing = await getDomainByName(domain);
+    const existing = await readDomain(domain).catch(() => undefined);
     if (!existing) {
-        return res.status(404).json({ error: 'Domain not registered — call /add-domain first' });
+        return res.status(404).json({ error: 'Domain not declared in this gateway' });
     }
     const result = await runNetgetCommand(['provision-cert', domain, '--email', email]);
     res.status(result.ok ? 200 : 502).json(result);

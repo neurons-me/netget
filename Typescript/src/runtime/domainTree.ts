@@ -39,7 +39,7 @@ export interface TreeDomain {
 export interface TreeNotServed {
   domain: string;
   owner?: string;
-  reason: 'NOT_DECLARED' | 'CONFIG_CHANGED' | 'INVALID_RECORD' | 'WILDCARD_FROM_NODE' | 'ROOT_DECLARES_IT';
+  reason: 'NOT_DECLARED' | 'CONFIG_CHANGED' | 'INVALID_RECORD' | 'WILDCARD_FROM_NODE' | 'ROOT_DECLARES_IT' | 'REMOVED';
   detail?: string;
 }
 
@@ -97,6 +97,8 @@ export async function readDomainTree(root: string, read: TreeReader): Promise<Do
   const rootDomains = asBranch(await read(root, 'netget/domains'));
   for (const [key, value] of Object.entries(rootDomains)) {
     const domain = unescapeDomainKey(key);
+    // A record the root wrote as null is a removal: not served, and still the tree's answer for that name.
+    if (value === null || value === undefined) { notServed.push({ domain, owner: root, reason: 'REMOVED' }); continue; }
     const checked = checkedRecord(domain, value);
     if (checked.ok === false) { notServed.push({ domain, owner: root, reason: 'INVALID_RECORD', detail: checked.detail }); continue; }
     served.set(domain, { domain, source: 'root', owner: root, ...checked });
@@ -106,6 +108,7 @@ export async function readDomainTree(root: string, read: TreeReader): Promise<Do
   const approvals = asBranch(await read(root, 'netget/hosting'));
   for (const key of Object.keys(approvals).sort()) {
     const domain = unescapeDomainKey(key);
+    if (approvals[key] === null || approvals[key] === undefined) continue; // an approval the root withdrew
     const approval = asBranch(approvals[key]);
     const owner = String(approval.owner ?? '').trim().toLowerCase();
     if (served.has(domain)) { notServed.push({ domain, owner, reason: 'ROOT_DECLARES_IT' }); continue; }

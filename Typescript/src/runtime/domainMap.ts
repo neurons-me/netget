@@ -8,8 +8,9 @@ import { checkDoorConnections, type DoorConnection } from './doorConnections.js'
 import { registeredMonadPorts } from './doorConnectionPorts.js';
 import { checkRouteTarget } from './routeTargets.js';
 import { installationRoots, isValidDomainPattern, appNameOfTarget, type AuthorizedRoot } from './authorizedRoots.js';
-import { letsEncryptLiveRoot } from './letsEncryptPaths.js';
-import { readDomainTree, readDeclaredRequests, type DomainTreeView, type DeclaredDomain } from './domainTree.js';
+import { readDeclaredRequests, type DomainTreeView, type DeclaredDomain } from './domainTree.js';
+import { mergeDomains, certOnDisk, monadTreeReader, readTreeFromMonad } from './domainRead.js';
+import { readAppTree, releaseFolder, sitesDir, FILE_ENTRIES, type AppTreeView } from './appTree.js';
 
 export interface DomainRoute {
     type: 'proxy' | 'server' | 'static' | 'redirect';
@@ -53,29 +54,6 @@ export function getDomainMapVersionPath(): string {
 // local.netget is now served directly by netget_app.conf, not by the public/custom routing table.
 export async function ensureLocalNetgetSeed(): Promise<void> {
     return;
-}
-
-/** The tree as this gateway's monad holds it (domainTree.ts), read with the machine's own credential. */
-async function readTreeFromMonad(): Promise<DomainTreeView> {
-    const { root, read } = await monadTreeReader();
-    return readDomainTree(root, read);
-}
-
-/** The certificate a domain of the tree has on this machine (the tree never carries cert paths: they are not the
- *  owner's to declare). */
-function certOnDisk(domain: string): { cert: string; key: string } | null {
-    const live = path.join(letsEncryptLiveRoot(), domain);
-    const cert = path.join(live, 'fullchain.pem');
-    const key = path.join(live, 'privkey.pem');
-    return fs.existsSync(cert) && fs.existsSync(key) ? { cert, key } : null;
-}
-
-/** The tree reader for this gateway's monad (the machine's own credential). */
-async function monadTreeReader() {
-    const { getNetgetMonadOrigin, getGatewayRootNamespace } = await import('../kernel/netgetMonadProcess.js');
-    const { readFromMonad } = await import('../kernel/monadHttpClient.js');
-    const origin = await getNetgetMonadOrigin();
-    return { root: getGatewayRootNamespace(), read: async (namespace: string, p: string) => (await readFromMonad(origin, namespace, p)).value };
 }
 
 /** The requests the landing recorded, checked against the nodes that declared them. A failure here never stops the map. */
@@ -136,6 +114,16 @@ export interface GenerateDomainMapOptions {
     readDeclared?: (served: ReadonlySet<string>) => Promise<DeclaredDomain[]>;
     /** The root namespace for the status (tests). Default: this gateway's root. */
     root?: string;
+    /** The apps declared in the tree (tests). Default: this gateway's monad (appTree.ts). */
+    readApps?: () => Promise<AppTreeView>;
+    /** Where file apps' releases are on this machine (tests). Default: appTree.ts sitesDir(). */
+    sitesDir?: string;
+}
+
+/** The tree's apps; a failed read is reported and treated as "no declared apps", never as a reason to drop the map. */
+async function readAppsFromMonad(): Promise<AppTreeView> {
+    const { root, read } = await monadTreeReader();
+    return readAppTree(root, read);
 }
 
 // Projects the domains this gateway serves into a minimal JSON routing table for OpenResty: the tree (domainTree.ts:
@@ -157,19 +145,22 @@ export async function generateDomainMap(options: GenerateDomainMapOptions = {}):
     } catch (e) {
         console.warn(`[domain-map] domain status not written: ${e instanceof Error ? e.message : String(e)}`);
     }
-    const rows: any[] = [
-        ...tree.served.map((d) => {
-            const disk = certOnDisk(d.domain);
-            return {
-                domain: d.domain, type: d.type, target: d.target, connections: d.connections, identity: d.identity,
-                ...(disk ? { sslCertificate: disk.cert, sslCertificateKey: disk.key } : {}),
-            };
-        }),
-        ...legacy.filter((r) => r?.domain && !fromTree.has(String(r.domain).toLowerCase())),
-    ];
+    const rows: any[] = mergeDomains(tree, legacy);
     const domains: Record<string, DomainRoute> = {};
 
-    for (const row of rows) {
+    // Apps declared in the tree (appTree.ts, docs/AppsInTheTree.md). A domain pointing at `app:<name>` of a FILE app
+    // is served from that app's live release on this machine; a process app keeps resolving live through the registry.
+    let apps: AppTreeView = { served: [], notServed: [] };
+    try {
+        apps = await (options.readApps ?? readAppsFromMonad)();
+    } catch (e) {
+        console.warn(`[domain-map] apps not read from the tree: ${e instanceof Error ? e.message : String(e)}`);
+    }
+    for (const n of apps.notServed) console.warn(`[domain-map] app ${n.name}: not served (${n.reason}${n.detail ? `: ${n.detail}` : ''})`);
+    const fileApps = new Map(apps.served.filter((a) => FILE_ENTRIES.includes(a.entry)).map((a) => [a.name, a]));
+    const sites = options.sitesDir ?? sitesDir(getNetgetDataDir());
+
+    for (let row of rows) {
         if (!row.domain) continue;
 
         const key = row.domain.toLowerCase();
@@ -179,6 +170,17 @@ export async function generateDomainMap(options: GenerateDomainMapOptions = {}):
         if (!isValidDomainPattern(key)) {
             console.warn(`[domain-map] ${key}: not projected (a wildcard is only valid as *.<name>)`);
             continue;
+        }
+
+        // `app:<name>` of a file app declared in the tree -> its release folder, or not served when this machine lacks it.
+        const fileApp = (row.type === 'server' || row.type === 'proxy') ? fileApps.get(String(appNameOfTarget(row.target) ?? '').toLowerCase()) : undefined;
+        if (fileApp) {
+            const folder = releaseFolder(fileApp, sites);
+            if (!folder) {
+                console.warn(`[domain-map] ${key}: not projected (app ${fileApp.name} release ${fileApp.release} is not on this machine under ${sites})`);
+                continue;
+            }
+            row = { ...row, type: 'static', target: folder };
         }
 
         const type: DomainRoute['type'] =

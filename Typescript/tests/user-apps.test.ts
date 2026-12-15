@@ -1,8 +1,11 @@
 // appTree.ts readUserApps: what a user of the root sees (docs/AppsInTheTree.md, "Root apps, user apps, inheritance").
 // The user's own apps + the root's apps declared `inherit: true`; on a name in both, the user's wins.
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 
-const { readAppTree, readUserApps, appConfigHash, checkAppRecord } = await import('../src/runtime/appTree.ts');
+const { readAppTree, readUserApps, appConfigHash, checkAppRecord, releaseFolder, ownerSitesDir } = await import('../src/runtime/appTree.ts');
 
 const ROOT = 'localhost';
 const SUI = 'sui.localhost';
@@ -23,7 +26,7 @@ const tree: Record<string, Record<string, unknown>> = {
       game: { owner: 'ana.localhost', configHash: appConfigHash({ entry: 'server' }) }, // approved for someone else
     },
   },
-  'ana.localhost': { 'netget/apps/blog': { entry: 'static', release: 'b1' } },
+  'ana.localhost': { 'netget/apps': { blog: { entry: 'static', release: 'b1' } } },
   [SUI]: {
     'netget/apps': {
       fulltrailer: { entry: 'static', release: 'mine-1', title: 'my fork' }, // covers the root's
@@ -89,5 +92,42 @@ const empty = await readUserApps(ROOT, 'nadie', read, rootView);
 assert.deepEqual(empty.served.map((a) => a.name), ['fulltrailer', 'notes', 'polls', 'wiki']);
 assert.ok(empty.served.every((a) => a.source === 'inherited' && a.owner === ROOT));
 assert.deepEqual(empty.notServed, []);
+
+// ── releases on disk, per owner ─────────────────────────────────────────────────────────────────────────────────────
+//   the root's own (and inherited)  <sites>/<name>/<release>        anyone else's  <sites>/@<owner>/<name>/<release>
+{
+  const sites = fs.mkdtempSync(path.join(os.tmpdir(), 'netget-user-sites-'));
+  const put = (...p: string[]) => { fs.mkdirSync(path.join(sites, ...p), { recursive: true }); fs.writeFileSync(path.join(sites, ...p, 'index.html'), p.join('/')); };
+  put('fulltrailer', 'r3');                       // the root's fulltrailer
+  put('wiki', 'w1');                              // the root's wiki
+  put('@sui.localhost', 'fulltrailer', 'mine-1'); // sui's own fulltrailer
+  put('@sui.localhost', 'wiki', 'w1');            // sui has no wiki of its own: never read
+  put('@ana.localhost', 'blog', 'b1');            // ana's node app
+
+  const by = Object.fromEntries(view.served.map((a) => [a.name, a]));
+  assert.equal(releaseFolder(by.fulltrailer, sites), path.join(sites, '@sui.localhost', 'fulltrailer', 'mine-1'), "the user's own: under @owner");
+  assert.equal(releaseFolder(by.wiki, sites), path.join(sites, 'wiki', 'w1'), "inherited: the root's folder, never one the user left under the same name");
+  assert.equal(releaseFolder(by.photos, sites), null, 'p1 is not on this machine: null');
+  const rootFt = rootView.served.find((a) => a.name === 'fulltrailer')!;
+  assert.equal(releaseFolder(rootFt, sites), path.join(sites, 'fulltrailer', 'r3'), "the root's layout is unchanged");
+
+  // a node app has ONE folder whoever reads it: through the root's domains or as ana's own
+  const blogAsNode = rootView.served.find((a) => a.name === 'blog')!;
+  const blogAsUser = (await readUserApps(ROOT, 'ana', read, rootView)).served.find((a) => a.name === 'blog')!;
+  assert.equal(blogAsNode.source, 'node');
+  assert.equal(releaseFolder(blogAsNode, sites), path.join(sites, '@ana.localhost', 'blog', 'b1'));
+  assert.equal(releaseFolder(blogAsUser, sites), releaseFolder(blogAsNode, sites));
+
+  // nothing outside the owner's folder
+  assert.equal(ownerSitesDir('../x', sites), null);
+  assert.equal(ownerSitesDir('sui', sites), null, 'an owner is a namespace (<handle>.<root>), not a bare label');
+  assert.equal(ownerSitesDir('a..b.localhost', sites), null);
+  assert.equal(ownerSitesDir(null, sites), path.resolve(sites));
+  assert.equal(releaseFolder({ ...by.fulltrailer, owner: '../../etc' }, sites), null);
+  assert.equal(releaseFolder({ ...by.fulltrailer, release: '..' }, sites), null);
+  assert.equal(releaseFolder({ ...by.fulltrailer, name: '../wiki' } as any, sites), null);
+  assert.equal(releaseFolder(by.api, sites), null, 'a process app has no release folder');
+  fs.rmSync(sites, { recursive: true, force: true });
+}
 
 console.log('user-apps: ok');

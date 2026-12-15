@@ -185,13 +185,38 @@ export function sitesDir(dataDir: string): string {
 }
 
 /**
- * The folder a file app's live release is served from, if this machine has it: <sitesDir>/<name>/<release> with an
- * index.html. A release the tree names but this machine does not have is null, never another release.
+ * Where an owner's releases are on this machine (docs/AppsInTheTree.md, implementation status 3):
+ *
+ *   the root's own apps (and what a user inherits from them)   <sitesDir>/<name>/<release>
+ *   anyone else's (a user's own app, a node app the root approved)   <sitesDir>/@<owner>/<name>/<release>
+ *
+ * The root's layout is the one already on disk and on the VM, unchanged. `@` cannot begin an app name (APP_NAME), so an
+ * owner's folder never collides with an app's. One record has one folder, whoever looks at it: a node app read through
+ * the root's domains and the same app read as the user's own resolve to the same place.
  */
-export function releaseFolder(app: TreeApp, sites: string): string | null {
+const OWNER = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$/;
+export function ownerSitesDir(owner: string | null, sites: string): string | null {
+  const base = path.resolve(sites);
+  if (owner === null) return base;
+  const o = String(owner).trim().toLowerCase();
+  if (!OWNER.test(o) || o.length > 253) return null;
+  return path.join(base, `@${o}`);
+}
+
+type ReleaseOf = { name: string; entry: AppEntry; release?: string; source: 'root' | 'node' | 'user' | 'inherited'; owner: string };
+
+/**
+ * The folder a file app's live release is served from, if this machine has it, with an index.html. A release the tree
+ * names but this machine does not have is null, never another release.
+ */
+export function releaseFolder(app: ReleaseOf, sites: string): string | null {
   if (!FILE_ENTRIES.includes(app.entry) || !app.release) return null;
-  const folder = path.join(sites, app.name, app.release);
-  if (path.dirname(path.dirname(folder)) !== path.resolve(sites)) return null;
+  if (!APP_NAME.test(app.name) || !RELEASE.test(app.release) || app.release.includes('..')) return null;
+  const rootOwned = app.source === 'root' || app.source === 'inherited';
+  const base = ownerSitesDir(rootOwned ? null : app.owner, sites);
+  if (base === null) return null;
+  const folder = path.join(base, app.name, app.release);
+  if (path.dirname(path.dirname(folder)) !== base) return null;
   return fs.existsSync(path.join(folder, 'index.html')) ? folder : null;
 }
 

@@ -167,7 +167,13 @@ Limits, checked against `.me` (`me/Typescript/src/evaluator.ts`, 2026-12-15):
      also a node app the root's domains may point at. One approval per name per root (the key is the app name).
    * on a name in both, the user's wins, even when the user's record is invalid or awaiting approval (the root's app
      is reported `COVERED_BY_USER`, never served in its place). A removed record (`null`) covers nothing.
-3. Releases on disk per owner (`sitesDir/<owner>/<name>/<release>`) -- next.
+3. **Releases on disk per owner** (done, `ownerSitesDir` / `releaseFolder` in `src/runtime/appTree.ts`, tested in
+   `tests/user-apps.test.ts`). The root's own apps, and what a user inherits from them, stay at
+   `<sitesDir>/<name>/<release>` (the layout already on disk and on the VM, unchanged). Anyone else's (a user's own app,
+   a node app the root approved) is at `<sitesDir>/@<owner>/<name>/<release>`, `<owner>` = `<handle>.<root>`. `@` cannot
+   begin an app name, so the two never collide; one record has one folder whoever reads it. Before this, a node app's
+   release was looked up at the root's level; no machine had one there (checked: dev-env `localhost` and `rig.localhost`
+   only hold the root's `neurons.me`; the VM not checked).
 4. Serving by path in dev-env; 5. in nginx; 6. the panel's view on the machine address.
 
 ### Open

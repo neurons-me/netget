@@ -31,6 +31,8 @@ export interface TreeApp {
   title?: string;
   release?: string;
   monad?: string;
+  /** A root app that reaches the root's users (docs/AppsInTheTree.md, inheritance). Only `true` is recorded. */
+  inherit?: true;
   source: 'root' | 'node';
   owner: string;
 }
@@ -56,7 +58,7 @@ function asBranch(value: unknown): Record<string, unknown> {
 
 /** The record an owner may declare, or why it is not one. */
 export function checkAppRecord(name: string, value: unknown):
-  { ok: true; entry: AppEntry; title?: string; release?: string; monad?: string } | { ok: false; detail: string } {
+  { ok: true; entry: AppEntry; title?: string; release?: string; monad?: string; inherit?: true } | { ok: false; detail: string } {
   if (!APP_NAME.test(name)) return { ok: false, detail: 'name: lowercase letters, digits, dot, hyphen, underscore' };
   const r = asBranch(value);
   const entry = String(r.entry ?? '').trim().toLowerCase() as AppEntry;
@@ -64,12 +66,14 @@ export function checkAppRecord(name: string, value: unknown):
   const release = r.release === undefined || r.release === null ? undefined : String(r.release);
   if (release !== undefined && (!RELEASE.test(release) || release.includes('..'))) return { ok: false, detail: 'release: letters, digits, dot, hyphen, underscore' };
   if (FILE_ENTRIES.includes(entry) && !release) return { ok: false, detail: `a ${entry} app names the release that is live` };
+  if (r.inherit !== undefined && typeof r.inherit !== 'boolean') return { ok: false, detail: 'inherit is true or false' };
   return {
     ok: true,
     entry,
     ...(typeof r.title === 'string' && r.title.trim() ? { title: r.title.trim().slice(0, 200) } : {}),
     ...(release ? { release } : {}),
     ...(typeof r.monad === 'string' && APP_NAME.test(r.monad) ? { monad: r.monad } : {}),
+    ...(r.inherit === true ? { inherit: true as const } : {}),
   };
 }
 
@@ -102,6 +106,77 @@ export async function readAppTree(root: string, read: TreeReader): Promise<AppTr
   }
 
   return { served: [...served.values()].sort((a, b) => a.name.localeCompare(b.name)), notServed };
+}
+
+// ── what a user of the root sees (docs/AppsInTheTree.md, "Root apps, user apps, inheritance") ───────────────────────
+//
+//   view(<handle>.<root>/apps) = the user's own apps  +  the root's apps declared `inherit: true`
+//   a name present in both: the user's wins (overlay)
+//
+// * Inheriting is seeing and using, not owning: an inherited app keeps the root as its owner.
+// * The root decides what reaches its users: only its OWN apps with `inherit: true` (never a node app it approved for a
+//   domain, never one without the flag; an admin app such as `netget` is simply not declared inheritable).
+// * A user's file app (static, dist) is served under the user's own origin without the root's approval: it is the
+//   user's branch. A user's process app (vite, server) is a process on this machine: it needs the root's approval for
+//   that user and that entry kind (`<root>.netget.appHosting[name] = { owner: <handle>.<root>, configHash }`).
+// * The user's intent on a name wins even when it fails: a user record that is invalid or awaiting approval covers the
+//   inherited app of that name (not served, with its reason), never silently replaced by the root's. A REMOVED record
+//   (null) is no record: it covers nothing.
+
+export interface UserApp {
+  name: string;
+  entry: AppEntry;
+  title?: string;
+  release?: string;
+  monad?: string;
+  /** `user`: the user's own; `inherited`: the root's, seen by the user. */
+  source: 'user' | 'inherited';
+  /** Who owns it: the user for their own, the root for an inherited one. */
+  owner: string;
+}
+export interface UserAppNotServed {
+  name: string;
+  owner: string;
+  reason: TreeAppNotServed['reason'] | 'NEEDS_ROOT_APPROVAL' | 'COVERED_BY_USER';
+  detail?: string;
+}
+export interface UserAppView { owner: string; served: UserApp[]; notServed: UserAppNotServed[] }
+
+/**
+ * The apps `<handle>.<root>` sees. `rootView` is the root's own view (readAppTree), read once by the caller and
+ * shared between users. Pure apart from `read`.
+ */
+export async function readUserApps(root: string, handle: string, read: TreeReader, rootView: AppTreeView): Promise<UserAppView> {
+  const owner = `${handle}.${root}`;
+  const served = new Map<string, UserApp>();
+  const notServed: UserAppNotServed[] = [];
+  const claimed = new Set<string>(); // names the user's intent holds, served or not
+
+  const approvals = asBranch(await read(root, 'netget/appHosting'));
+  for (const [key, value] of Object.entries(asBranch(await read(owner, 'netget/apps')))) {
+    const name = unescapeAppKey(key);
+    if (value === null || value === undefined) { notServed.push({ name, owner, reason: 'REMOVED' }); continue; }
+    claimed.add(name);
+    const checked = checkAppRecord(name, value);
+    if (checked.ok === false) { notServed.push({ name, owner, reason: 'INVALID_RECORD', detail: checked.detail }); continue; }
+    if (!FILE_ENTRIES.includes(checked.entry)) {
+      const approval = asBranch(approvals[escapeAppKey(name)]);
+      const approvedFor = String(approval.owner ?? '').trim().toLowerCase();
+      if (approvedFor !== owner) { notServed.push({ name, owner, reason: 'NEEDS_ROOT_APPROVAL', detail: `a ${checked.entry} app is a process on this machine` }); continue; }
+      if (String(approval.configHash ?? '') !== appConfigHash(asBranch(value))) { notServed.push({ name, owner, reason: 'CONFIG_CHANGED' }); continue; }
+    }
+    const { inherit: _ignored, ...record } = checked; // a user's app does not pass anything down
+    served.set(name, { name, source: 'user', owner, ...record });
+  }
+
+  for (const app of rootView.served) {
+    if (app.source !== 'root' || app.inherit !== true) continue;
+    if (claimed.has(app.name)) { notServed.push({ name: app.name, owner: app.owner, reason: 'COVERED_BY_USER' }); continue; }
+    const { inherit: _i, source: _s, ...rest } = app;
+    served.set(app.name, { ...rest, source: 'inherited' });
+  }
+
+  return { owner, served: [...served.values()].sort((a, b) => a.name.localeCompare(b.name)), notServed };
 }
 
 /** Where this machine keeps the releases of file apps: NETGET_SITES_DIR, else <dataDir>/sites. */

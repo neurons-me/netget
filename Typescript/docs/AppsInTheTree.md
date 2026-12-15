@@ -152,9 +152,26 @@ Limits, checked against `.me` (`me/Typescript/src/evaluator.ts`, 2026-12-15):
 3. **A policy grants nothing by being declared.** It decides inside what its owner may already do (same principle as
    "render never acts, declarations grant nothing").
 
+### Implementation status
+
+1. **Address grammar** (done, `src/runtime/appAddress.ts`, `tests/app-address.test.ts`): `resolveAppAddress(host, path,
+   root)`; port dropped, IP literal = `MACHINE_ADDRESS`, nested names and unsafe paths refused with a reason.
+2. **What a user sees** (done, `readUserApps` in `src/runtime/appTree.ts`, `tests/user-apps.test.ts`). Storage: the
+   user's own branch, `<handle>.<root>/netget.apps` (in the monad: `users.<handle>.netget.apps`), same record as a
+   node app. Rules as built:
+   * inheritance is opt-in per root app: `inherit: true` on the root's OWN record (a boolean; anything else is an
+     invalid record). Node apps the root approved for a domain are never passed down; a user's flag passes nothing.
+   * a user's file app (`static`, `dist`) is served without the root's approval; a process app (`vite`, `server`)
+     needs `<root>.netget.appHosting[name] = { owner: <handle>.<root>, configHash }` (`NEEDS_ROOT_APPROVAL`,
+     `CONFIG_CHANGED`). That approval is the same record `readAppTree` reads, so an approved user process app is
+     also a node app the root's domains may point at. One approval per name per root (the key is the app name).
+   * on a name in both, the user's wins, even when the user's record is invalid or awaiting approval (the root's app
+     is reported `COVERED_BY_USER`, never served in its place). A removed record (`null`) covers nothing.
+3. Releases on disk per owner (`sitesDir/<owner>/<name>/<release>`) -- next.
+4. Serving by path in dev-env; 5. in nginx; 6. the panel's view on the machine address.
+
 ### Open
 
-* Whether `<node>.netget.apps` + `<root>.netget.appHosting` (above) is the storage for user apps, or user apps live under
-  the user's own branch (`users.<handle>.apps`) and the root's approval is only needed to serve them on a public door.
+* One approval per app name per root: two users cannot both have an approved process app of the same name.
 * Where the root declares what is inherited, and in what shape.
 * How the version a fork came from is recorded.

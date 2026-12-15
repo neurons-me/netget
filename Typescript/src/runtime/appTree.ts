@@ -22,7 +22,7 @@ export type AppEntry = (typeof APP_ENTRIES)[number];
 /** Entries served from files of a release; the others are processes that register themselves (netget attach). */
 export const FILE_ENTRIES: ReadonlyArray<AppEntry> = ['static', 'dist'];
 
-const APP_NAME = /^[a-z0-9][a-z0-9._-]{0,62}$/;
+export const APP_NAME = /^[a-z0-9][a-z0-9._-]{0,62}$/;
 const RELEASE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 
 export interface TreeApp {

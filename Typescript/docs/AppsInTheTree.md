@@ -45,6 +45,8 @@ separately (the build goes to `<sitesDir>/<name>/<release>` on the VM); the writ
    served), `releaseFolder`, and `generateDomainMap` projecting `app:<name>` of a file app as a static route to its
    live release. A failed app read never drops the map.
 2. **List and serve locally**: the panel and `dev-env` list the tree's apps; `dev-env` serves `<name>.localhost`.
+   *Conflicts with the grammar below (2026-12-15): `<name>.localhost` is a user of `localhost`, not an app. An app is
+   served at a path (`localhost/apps/<name>`, `<user>.localhost/apps/<name>`). To be revised before step 2 is built.*
 3. **`netget promote <app> --to <root>`**: shows the record, uploads the release, re-signs it in the other root.
    Tried against a second disposable monad first.
 4. **The VM** (with DomainsInTheTree step 7, separate yes): the VM's routing reads apps from the tree.
@@ -54,3 +56,105 @@ separately (the build goes to `<sitesDir>/<name>/<release>` on the VM); the writ
 - Whether the monad should refuse `netget.appHosting` outside the root (as it does `netget.hosting`). Today the
   reader only reads approvals from the root, so one written elsewhere is ignored.
 - Process apps: whether the tree's `monad` field should bind which registered process may answer `app:<name>`.
+
+## Root apps, user apps, inheritance (design, 2026-12-15; nothing here is built)
+
+Agreed in conversation with the owner; recorded to be reviewed, not a contract yet.
+
+### Grammar: a user is a branch, an app is a path
+
+`<handle>.<root>` is a user inside a namespace, never an app and never another root.
+
+| Address | What it is |
+| --- | --- |
+| `localhost` | the machine's own namespace: the host seen as a root |
+| `sui.localhost` | the user `sui`, a branch of `localhost` (same shape as `jabellae.cleaker.me`) |
+| `localhost/apps/<name>`, `localhost/sites/<name>` | the root's apps and sites (the host owner's) |
+| `sui.localhost/apps/<name>` | `sui`'s own apps |
+| `sui.localhost/` | `sui`'s own page or static site |
+| `127.0.0.1` | the machine itself (netget panel): which roots it serves, their users, by which door |
+
+Consequences:
+
+* A new app does not need a new root, a domain or a `.local` name. It is a branch. A domain (`delpais.mx`) is only an
+  extra public door to the same `<user>.localhost/apps/<name>`.
+* `fulltrailer.localhost` reads as a USER named `fulltrailer`. Publishing an app that way is a grammar error.
+* Agent rigs (`grok-rig.localhost`) are users of `localhost`, not separate roots.
+* A real second namespace needs another root name that resolves to this machine (DNS, mDNS `.local`, `/etc/hosts`);
+  any `x.localhost` is always a branch of `localhost`.
+* "Who made what" is the signer of each claim. Counting per agent works only if each agent signs with its own key.
+* Isolation per user is of data (each branch its own tree, permissions, owner), not of processes: all users of a root
+  share the root's monad.
+
+### Port is transport, the path is the app (NRP v0.3.0 rule 1)
+
+`sui.localhost:8099/apps/fulltrailer` is the same app as `sui.localhost/apps/fulltrailer`, reached by another door.
+`sui.localhost:8099` must never MEAN an app ("8099 = fulltrailer"): that makes the port a coordinate (two ports, two
+apps; the process moves, the address breaks). The port an app's own server listens on is an internal fact the gateway
+knows, declared in the tree as a door connection (path prefix -> the app's server), see
+[DoorConnections.md](DoorConnections.md).
+
+### Inheritance: what a user sees in `/apps`
+
+```
+view(sui.localhost/apps) = sui.localhost/apps  +  localhost/apps     (union)
+on a name present in both: sui's branch wins                         (overlay: sui.localhost @ localhost)
+```
+
+1. **Inheriting is seeing and using, not owning.** A root app seen under `sui.localhost/apps/<name>` stays the root
+   owner's. `sui` cannot change or delete it, only cover it with its own of the same name.
+2. **Data written through an inherited app lives in the user's branch.** The app is shared; each user's data is not.
+3. **The root decides what is inherited.** Some root apps do not reach users (e.g. `localhost/apps/netget`, admin).
+   Declared in the tree, not by convention.
+
+This is one level only. `NamedSpaces.md` already states that a nested name (`a.b.localhost`) is not an heir of
+`b.localhost` until a delegation is declared and signed; nothing here changes that.
+
+### Control works like git
+
+| git | tree |
+| --- | --- |
+| upstream repo | the root's app (`localhost/apps/<name>`) |
+| fork | `sui.localhost/apps/<name>`: the same app plus `sui`'s changes on top (overlay) |
+| clone without changes | inheriting: using the root's app without copying it |
+| commit / author | a signed write in the user's branch / the key that signed it |
+| pull | bring into the fork what is new in the root |
+| push | propose changes to the root; its owner accepts or not (a pull request) |
+| log | the tree's history of signed operations |
+
+`@` keeps its meaning (position: where you stand). Push, pull and fork are explicit operations, never implied by `@`.
+
+Not defined yet, needed for this to really work like git:
+
+* **The fork's base.** A fork must record which version of the root it came from; without it a pull cannot tell what
+  is new.
+* **Conflicts.** When the fork and the root changed the same thing, a pull needs a rule: "the fork wins" (what the
+  overlay does today) or an explicit merge.
+
+### Policies as .me expressions ("contracts")
+
+The merge, push and inheritance rules need not live in code: they can be .me expressions stored in the tree next to
+the app, so each root or fork declares its own, and the policy itself can be forked and versioned. Shapes (not .me
+syntax):
+
+* on `localhost/apps/<name>`: accept a push if signed by the owner or by a holder of `apps.<name>.write`;
+* on `sui.localhost/apps/<name>`: on a pull conflict, my branch wins (or the root wins);
+* inheritance: this app reaches every user, or only those with a given grant.
+
+Limits, checked against `.me` (`me/Typescript/src/evaluator.ts`, 2026-12-15):
+
+1. **An expression reads tree values only.** Tokens resolve through `readPath`; compilation depends on the text only
+   ("never on values, scope, caller or identity"). An expression cannot see who is signing. To decide a push, the host
+   writes the request into the tree first (the signer **as verified by the host from the signature**, never as stated
+   by the requester; the target; the base version), and the policy evaluates over that record.
+2. **Who runs it.** The host that keeps the branch (its monad). There is no consensus between nodes: "smart" means
+   declarative and checkable, not unstoppable.
+3. **A policy grants nothing by being declared.** It decides inside what its owner may already do (same principle as
+   "render never acts, declarations grant nothing").
+
+### Open
+
+* Whether `<node>.netget.apps` + `<root>.netget.appHosting` (above) is the storage for user apps, or user apps live under
+  the user's own branch (`users.<handle>.apps`) and the root's approval is only needed to serve them on a public door.
+* Where the root declares what is inherited, and in what shape.
+* How the version a fork came from is recorded.

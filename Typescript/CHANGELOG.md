@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.7.8
 
 ### Security
 
@@ -25,3 +25,38 @@
   `-e <prefix>/logs/error.log`, an `access_log` inside the prefix, and a refusal before start if the configuration or
   any file it includes would log, or keep a pid, outside it. Before, the tests appended to the machine's real OpenResty
   logs.
+
+### Gateway
+
+- **The gateway runs as a module of a monad** (`netget/gateway`): one runtime, no standalone backend on :3000 and no
+  second monad. The gateway's seed is the monad's own; a monad is never handed a hostname-derived seed.
+  `netget gateway-adopt` makes an existing monad the gateway's monad.
+- Gateway claims and identity claims moved to the monad ledger, then to signed delegation; unauthenticated ledger
+  writes are dropped. Admin sessions are bound to the anchored namespace, and hash-only login is gone.
+- **Control actions are authorized where they run.** GET/HEAD no longer bypass them; catalog upsert/delete/spawn,
+  `/networks`, `/logs` and restart-all require a signed proof and the capability. A proof's signature is bound to the
+  query string. restart-all only restarts monads netget itself spawned. Reported ports are checked to answer as a
+  monad surface. The control actions do not trust a Host header, plain HTTP, or a default secret.
+- The admin block in nginx answers localhost and 127.0.0.1 only.
+- Public reads are allow-listed: anonymous callers of `/domains` and `/apps` get the public view, not the machine's
+  wiring or the registry. `/entrypoints` lists localhost/127.0.0.1 only to a peer on this machine.
+- `/gateway-identity` has one answer, the gateway's route; nginx no longer answers it from Lua.
+- Apps register with `netget attach` (`attachExisting()`), with kind "app" in `/apps/report`.
+- Door connections: the operator sends a path prefix of a door to a service of the app that is not its monad,
+  following the app's exposure policy. The patch bay connects, changes and disconnects routes from the panel, and
+  the panel can select among the local gateway and gateways added by explicit address.
+- Named spaces under localhost: an address opens without existing, being claimed or being created; a root is
+  authorized, not announced.
+- Server-side Facebook OAuth exchange (`/oauth/facebook/app`, `/oauth/facebook/exchange`).
+
+### Front end
+
+- One app for netget's front ends; the dead ones are retired. One entry for every door: the shell is composed from
+  the resolved context, not from the hostname.
+- The gateway front end is one Cleaker shell. The admin UI build in `assets/main-server-ui/dist` is rebuilt against the
+  current this.gui.
+
+### Other
+
+- axios and form-data bumped past known CVEs.
+- Package metadata completed; dependency ranges are publishable.

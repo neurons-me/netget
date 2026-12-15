@@ -168,6 +168,12 @@ export async function getNetgetMonadStatus(): Promise<NetgetMonadStatus> {
 }
 
 export async function startNetgetMonad(options: { port?: number } = {}): Promise<NetgetMonadStatus> {
+  // The test script sets MONAD_NETGET_DISABLED=1 so disposable monads never register with this machine's real gateway,
+  // and that stays right for tests. Started outside a test (backend-start strips it, backendProcess.ts), netget's own
+  // monad registers. If it is set here anyway, say so: the gateway will answer /apps/netget and /nrp with 404.
+  if (process.env.MONAD_NETGET_DISABLED === '1' || process.env.MONAD_NETGET === '0') {
+    console.warn('[netget] MONAD_NETGET_DISABLED/MONAD_NETGET=0 is set: netget\'s own monad will not register with the gateway (/apps/netget and /nrp answer 404). Unset it outside tests.');
+  }
   try {
     return toNetgetStatus(await startMonadProcess({
       name: getMonadName(),

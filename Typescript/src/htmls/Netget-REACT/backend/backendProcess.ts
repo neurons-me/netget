@@ -91,6 +91,27 @@ export interface StartBackendOptions {
   production?: boolean;
 }
 
+/**
+ * Switches that only a test sets: they stop a monad from registering with the gateway (monad.ai netgetRegistration).
+ * The real backend starts netget's own monad (proxy.js -> startNetgetMonad), and that monad MUST register, or the
+ * gateway answers /apps/netget/* and /nrp with 404 monad_not_found and localhost cannot reach its own namespace.
+ * A shell that once ran the test script keeps MONAD_NETGET_DISABLED=1 exported, so the backend never inherits them.
+ */
+export const TEST_ONLY_MONAD_ENV = ['MONAD_NETGET_DISABLED', 'MONAD_NETGET'] as const;
+
+/** The environment of the detached backend: the parent's, minus the test-only switches, plus its own settings. */
+export function backendChildEnv(
+  parentEnv: NodeJS.ProcessEnv,
+  options: { port: number; production?: boolean },
+): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...parentEnv };
+  for (const name of TEST_ONLY_MONAD_ENV) delete env[name];
+  env.NODE_ENV = options.production ? 'production' : 'development';
+  env.PORT = String(options.port);
+  env.USE_HTTPS = options.production ? 'true' : 'false';
+  return env;
+}
+
 export async function startBackend(options: StartBackendOptions = {}): Promise<BackendProcessStatus> {
   const existing = await getBackendStatus();
   if (existing.running) return existing;
@@ -113,12 +134,7 @@ export async function startBackend(options: StartBackendOptions = {}): Promise<B
   const npxSibling = path.join(path.dirname(process.execPath), 'npx');
   const npxBin = fs.existsSync(npxSibling) ? npxSibling : 'npx';
 
-  const env = {
-    ...process.env,
-    NODE_ENV: options.production ? 'production' : 'development',
-    PORT: String(port),
-    USE_HTTPS: options.production ? 'true' : 'false',
-  };
+  const env = backendChildEnv(process.env, { port, production: options.production });
 
   let child;
   try {

@@ -44,9 +44,9 @@ separately (the build goes to `<sitesDir>/<name>/<release>` on the VM); the writ
 1. **Declare, read, route** (done): `readAppTree` (root apps + approved node apps, with reasons for what is not
    served), `releaseFolder`, and `generateDomainMap` projecting `app:<name>` of a file app as a static route to its
    live release. A failed app read never drops the map.
-2. **List and serve locally**: the panel and `dev-env` list the tree's apps; `dev-env` serves `<name>.localhost`.
-   *Conflicts with the grammar below (2026-12-15): `<name>.localhost` is a user of `localhost`, not an app. An app is
-   served at a path (`localhost/apps/<name>`, `<user>.localhost/apps/<name>`). To be revised before step 2 is built.*
+2. **List and serve locally**: the panel and `dev-env` list the tree's apps; `dev-env` serves them by path
+   (`<root>/apps/<name>/`, `<user>.<root>/apps/<name>/`; see "Implementation status" below). `<name>.localhost` is a
+   user, not an app (2026-12-15).
 3. **`netget promote <app> --to <root>`**: shows the record, uploads the release, re-signs it in the other root.
    Tried against a second disposable monad first.
 4. **The VM** (with DomainsInTheTree step 7, separate yes): the VM's routing reads apps from the tree.
@@ -174,7 +174,12 @@ Limits, checked against `.me` (`me/Typescript/src/evaluator.ts`, 2026-12-15):
    begin an app name, so the two never collide; one record has one folder whoever reads it. Before this, a node app's
    release was looked up at the root's level; no machine had one there (checked: dev-env `localhost` and `rig.localhost`
    only hold the root's `neurons.me`; the VM not checked).
-4. Serving by path in dev-env; 5. in nginx; 6. the panel's view on the machine address.
+4. **Serving by path in dev-env** (done in `all.this/dev-env`, verified on a disposable rig, 2026-12-15): the front
+   answers `<root>/apps/<name>/` (the root's own) and `<handle>.<root>/apps/<name>/` (`readUserApps`), redirects
+   `/apps/<name>` to `/apps/<name>/`, serves a file or the app's `index.html`; an owner's name that is not served is a 404
+   with its reason; `/apps` alone, unknown names, nested names, IP literals and unsafe paths go where they went before.
+   `<name>.<root>` no longer serves an app. `dev-env app publish ... [--as <agent>] [--inherit]`, `apps [--as <agent>]`.
+5. In nginx (the `*.localhost` and admin blocks) -- next. 6. The panel's view on the machine address.
 
 ### Open
 

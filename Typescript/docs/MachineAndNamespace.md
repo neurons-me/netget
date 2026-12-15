@@ -68,7 +68,28 @@ Set from root mode: which namespace this machine answers as by default (`netget.
 - Front end: `127.0.0.1` / `::1` enter **root mode** (`providerBoot.js` `isMachineHost`, `entryContext.js`): netget's
   app at the `/netget` pointer, in the namespace this machine declares, offered without the owner check (each part
   keeps its `requires`; the gateway authorizes every request). New part **Machine** (`/machine`): this machine's own
-  monad report (`HostSurface`). `localhost` is unchanged: a namespace door, the panel only at `/netget` for an admin.
+  monad report (`HostSurface`). `localhost` is a namespace door; since 2026-12-14 its `/netget` is a pointer to the
+  machine's panel (below), no longer the panel drawn in the `localhost` origin.
+
+## 5a. Built (2026-12-14, GRO-50)
+
+- **`/netget` on a namespace's origin is a pointer.** The panel is drawn only on the machine's own origin: root mode
+  (`127.0.0.1` / `::1`) or the declared main server's door (`netget.site` on the VM, for its owner).
+  `offerGatewayDocument.js`: `servesPanel`, `atPanelPointer`, `machinePanelAddress`. On `localhost`, `cleaker.me` or a
+  handle, the gateway branch (`/netget`, `/domains`, `/logs`, …) shows where the panel is and links there:
+  `https://<main server name>/` when one is declared, else `http://127.0.0.1[:port]/netget` (offered only from a
+  loopback name). `NETGET_DOCUMENT` is never offered there, to anyone. The panel's own pages (Dashboard, Domains, Logs)
+  are separate build chunks, loaded only where the panel is drawn. It is another origin, so an admin signs in there again
+  (the agent will carry that step later).
+- **The front is a PWA (this.gui's kit, opted in by `frontend_local/vite.config.js`).** The build ships `/sw.js`,
+  `/pwa/icon*.png`, `/pwa/icon.svg` and the generic `/pwa/manifest.fallback.webmanifest`; the tab icon follows the theme
+  (`followThemeFavicon`).
+- **The manifest is named after the namespace.** nginx's `location = /manifest.webmanifest` (generator) asks the gateway
+  API (`GET /manifest.webmanifest`, `src/gateway/webManifest.mjs`): an IP literal or the main server name are the machine
+  (the panel) and carry the machine's name (`netget.main.server.name`, else "netget"), so `127.0.0.1` never installs a
+  second "localhost"; any other name is the namespace itself (`localhost` → "localhost"). Colours follow the dark QR.me
+  icon (`#121214`). If the API does not answer, nginx
+  serves the generic manifest from the dist.
 
 ## 6. Not built
 

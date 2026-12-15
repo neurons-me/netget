@@ -136,9 +136,14 @@ assert.ok(/hideBarItems=\{entry.hideBarItems\}/.test(app), 'rail policy is whate
 assert.ok(/capabilities=\{GATEWAY_RESOLVERS\}/.test(app), 'gateway resolvers reach the shell; offering follows the document');
 assert.ok(/mapRootToNetget=\{offered\}/.test(app), 'the main-server URL map (/=/netget) is only on for an owner, so a visitor at netget.site sees the namespace');
 assert.ok(!/const NETGET_DOCUMENT\b/.test(app), 'the document is not redeclared in App.jsx');
+assert.ok(/atPanelPointer\(/.test(app) && /<GatewayPointer\b/.test(app), 'a namespace origin at the gateway branch renders the pointer, not the panel');
+for (const page of ['Home', 'Logs', 'Domains']) {
+  assert.ok(!new RegExp(`^import ${page} from`, 'm').test(app), `${page}: not in the entry chunk (admin code loads only where the panel is drawn)`);
+  assert.ok(new RegExp(`const ${page} = lazyPage\\(\\(\\) => import\\('./pages/${page}.jsx'\\)\\)`).test(app), `${page}: a lazy chunk`);
+}
 
 // Pointer + who you are: offerGatewayDocument (the check Cleaker runs inside the session)
-import { atGatewayPointer, offerGatewayDocument, GATEWAY_BRANCH_ROUTES } from '../src/htmls/Netget-REACT/frontend_local/src/session/offerGatewayDocument.js';
+import { atGatewayPointer, atPanelPointer, servesPanel, machinePanelAddress, offerGatewayDocument, GATEWAY_BRANCH_ROUTES } from '../src/htmls/Netget-REACT/frontend_local/src/session/offerGatewayDocument.js';
 {
   const root = { kind: 'gateway', rootMode: true };
   assert.equal(atGatewayPointer({ entry: root, pathname: '/' }), true, 'root mode enters at the /netget pointer');
@@ -153,6 +158,26 @@ const mainEntry = resolveEntry({ host: 'netget.site', boot: null, declared: decl
 assert.equal(atGatewayPointer({ entry: nsEntry, pathname: '/' }), false, 'the namespace root is not the /netget pointer');
 assert.equal(atGatewayPointer({ entry: handleEntry, pathname: '/' }), false, 'a handle root is not the /netget pointer');
 assert.equal(atGatewayPointer({ entry: handleEntry, pathname: '/netget' }), true, 'a handle at /netget is the pointer');
+// GRO-50: the pointer LEADS to the machine's panel; the panel is drawn only on the machine's own origin.
+const localEntry = resolveEntry({ host: 'localhost', boot: null, declared: { namespace: 'localhost', mainServerName: null }, pathname: '/netget' });
+const machineEntry = resolveEntry({ host: '127.0.0.1', boot: null, declared: { namespace: 'localhost', mainServerName: null }, pathname: '/netget' });
+assert.equal(servesPanel(machineEntry), true, '127.0.0.1 (root mode) is the machine panel origin');
+assert.equal(servesPanel(mainEntry), true, "netget.site (the declared main server's door) is the machine panel origin");
+assert.equal(servesPanel(localEntry), false, 'localhost is a namespace origin, not the panel');
+assert.equal(servesPanel(nsEntry) || servesPanel(handleEntry), false, 'cleaker.me and its handles are namespace origins');
+assert.equal(atPanelPointer({ entry: localEntry, pathname: '/netget' }), true, 'localhost/netget is the pointer to the machine panel');
+assert.equal(atPanelPointer({ entry: localEntry, pathname: '/domains' }), true, 'the whole gateway branch points at the machine on localhost');
+assert.equal(atPanelPointer({ entry: localEntry, pathname: '/' }), false, 'localhost/ is the namespace itself');
+assert.equal(atPanelPointer({ entry: handleEntry, pathname: '/netget' }), true, 'a handle /netget points at the machine panel');
+assert.equal(atPanelPointer({ entry: machineEntry, pathname: '/netget' }), false, '127.0.0.1/netget is the panel, not a pointer');
+assert.equal(atPanelPointer({ entry: mainEntry, pathname: '/' }), false, 'netget.site is the panel, not a pointer');
+// Where it leads: derived from what the gateway declares, never a fixed name.
+assert.equal(machinePanelAddress({ declared: { namespace: 'localhost', mainServerName: null }, host: 'localhost', protocol: 'http:', port: '' }), 'http://127.0.0.1/netget', 'Mac: the machine address');
+assert.equal(machinePanelAddress({ declared: null, host: 'localhost', protocol: 'http:', port: '18080' }), 'http://127.0.0.1:18080/netget', 'same scheme and port as the page');
+assert.equal(machinePanelAddress({ declared: declaredMain, host: 'cleaker.me', protocol: 'https:', port: '' }), 'https://netget.site/', 'VM: the declared main server name');
+assert.equal(machinePanelAddress({ declared: { mainServerName: 'Other.Example' }, host: 'localhost', protocol: 'http:', port: '' }), 'https://other.example/', 'a declared main server name wins, whatever it is');
+assert.equal(machinePanelAddress({ declared: null, host: 'cleaker.me', protocol: 'https:', port: '' }), null, 'no declaration on a public name: no link to the visitor\'s own 127.0.0.1');
+assert.equal(machinePanelAddress({ declared: { mainServerName: 'bad name/x' }, host: 'localhost', protocol: 'http:', port: '' }), 'http://127.0.0.1/netget', 'a malformed declared name is not linked');
 assert.equal(atGatewayPointer({ entry: nsEntry, pathname: '/domains' }), true, 'Domains is on the gateway branch');
 assert.equal(atGatewayPointer({ entry: mainEntry, pathname: '/' }), true, 'netget.site enters at /netget, including at /');
 assert.ok(GATEWAY_BRANCH_ROUTES.includes('/netget') && GATEWAY_BRANCH_ROUTES.includes('/domains'));
@@ -162,7 +187,9 @@ const visitorResolvers = { 'gateway:admin': async () => false };
 assert.equal(await offerGatewayDocument({ session: { authenticated: true }, entry: mainEntry, pathname: '/', resolvers: ownerResolvers }), true, 'the owner on netget.site is offered the document');
 assert.equal(await offerGatewayDocument({ session: { authenticated: false }, entry: mainEntry, pathname: '/', resolvers: visitorResolvers }), false, 'the visitor on netget.site is not offered the document');
 assert.equal(await offerGatewayDocument({ session: { authenticated: true }, entry: handleEntry, pathname: '/', resolvers: ownerResolvers }), false, 'the owner at a handle root is not offered the document (that is the namespace itself)');
-assert.equal(await offerGatewayDocument({ session: { authenticated: true }, entry: handleEntry, pathname: '/netget', resolvers: ownerResolvers }), true, 'the owner at a handle /netget is offered the document');
+assert.equal(await offerGatewayDocument({ session: { authenticated: true }, entry: handleEntry, pathname: '/netget', resolvers: ownerResolvers }), false, 'the owner at a handle /netget is NOT offered the document: it is a pointer to the machine panel (GRO-50)');
+assert.equal(await offerGatewayDocument({ session: { authenticated: true }, entry: localEntry, pathname: '/netget', resolvers: ownerResolvers }), false, 'the owner at localhost/netget is not offered the document: the panel is not drawn in the localhost origin');
+assert.equal(await offerGatewayDocument({ session: null, entry: machineEntry, pathname: '/netget', resolvers: {} }), true, '127.0.0.1/netget draws the panel (root mode)');
 assert.equal(await offerGatewayDocument({ session: { authenticated: false }, entry: nsEntry, pathname: '/netget', resolvers: visitorResolvers }), false, 'the visitor at /netget is not offered the document');
 assert.equal(await offerGatewayDocument({ session: { authenticated: true }, entry: nsEntry, pathname: '/netget', resolvers: { 'gateway:admin': async () => { throw new Error('no'); } } }), false, 'a failed check fails closed');
 

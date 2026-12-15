@@ -7,12 +7,16 @@ import './styles.css';
 import App from './App.jsx';
 import ComingSoonGate from './components/ComingSoonGate.jsx';
 import { sessionFor } from './utils/gateways.js';
+// this.gui's PWA kit (vite.config.js aliases this.gui-pwa/): the tab icon is the QR.me drawn in the selected theme's
+// colours, again whenever the theme or the mode changes. The installed app's icon is the kit's, kept by the OS at install.
+import { followThemeFavicon } from 'this.gui-pwa/favicon-theme.mjs';
 
 // Tab title reflects whichever hostname actually loaded this page
 // (127.0.0.1, localhost, local.netget, ...) instead of a fixed
 // "local.netget" regardless of origin — index.html's static <title> was a
 // placeholder only, this is what actually wins once the app boots.
 document.title = window.location.hostname;
+followThemeFavicon();
 
 // Bootstraps through mount() (instead of a plain createRoot().render()) so
 // this app's chrome participates in the Semantic Inspector graph — see

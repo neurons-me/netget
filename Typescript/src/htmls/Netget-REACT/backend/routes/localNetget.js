@@ -37,6 +37,7 @@ import { publicDomainView } from "../../../../gateway/domainsProjection.mjs";
 import { publicAppView } from "../../../../gateway/appsProjection.mjs";
 import net from "net";
 import { describeDomain } from "../../../../runtime/domainStatus.ts";
+import { doorManifestHandler } from "../../../../gateway/webManifest.mjs";
 
 const NGINX_LOGS_PATH = process.env.NGINX_LOGS_PATH || "/usr/local/openresty/nginx/logs";
 
@@ -796,6 +797,16 @@ router.get('/main-server-namespace', async (req, res) => {
         mainServerName: String(xConfig.mainServerName || '').trim() || null,
     });
 });
+
+// The web app manifest of the door that was asked (GRO-50, option A): named after the namespace that Host stands for,
+// never a fixed site. nginx sends /manifest.webmanifest here and, when this backend does not answer, serves the generic
+// one the front's build ships (setNginxConfigRoutes.ts; src/gateway/webManifest.mjs says how the name is chosen).
+router.get('/manifest.webmanifest', doorManifestHandler({
+    readDeclared: async () => {
+        const xConfig = await loadOrCreateXConfig();
+        return { namespace: getGatewayRootNamespace(), mainServerName: String(xConfig.mainServerName || '').trim() || null };
+    },
+}));
 
 router.get('/domains/:parent/subdomains', async (req, res) => {
     const parent = req.params.parent;

@@ -2,8 +2,9 @@ import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import fs from 'fs';
 import path from 'path';
-import { fileURLToPath } from 'url';
+import { fileURLToPath, pathToFileURL } from 'url';
 import { thisGuiSourceAliases } from './thisGuiSource.js';
+import { PWA_THEME_COLOR, PWA_BACKGROUND_COLOR, PWA_FALLBACK_NAME, PWA_MANIFEST_FALLBACK_PATH } from '../../../gateway/webManifest.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -27,6 +28,33 @@ const BACKEND = process.env.NETGET_BACKEND || 'http://127.0.0.1:3000';
 // ALL_THIS overrides it for a checkout of netget outside all.this (a worktree elsewhere).
 const ALL_THIS = process.env.ALL_THIS ? path.resolve(process.env.ALL_THIS) : path.resolve(__dirname, '../../../../../../../');
 
+// this.gui's PWA kit (packages/GUI/Typescript/scripts/pwa, PWA.md): build-time only, so the npm package does not ship it.
+// Reached through this app's own this.gui dependency (the file: link to packages/GUI/Typescript), else all.this.
+const GUI_ROOT = (() => {
+  try { return fs.realpathSync(path.resolve(__dirname, 'node_modules/this.gui')); } catch { return path.join(ALL_THIS, 'packages/GUI/Typescript'); }
+})();
+const GUI_PWA_DIR = path.join(GUI_ROOT, 'scripts/pwa');
+const { thisGuiPwa } = await import(pathToFileURL(path.join(GUI_PWA_DIR, 'vite-plugin.mjs')).href);
+
+// The site opts in to the kit (the PWA lives in the GUI; each site decides). The kit's own manifest is the GENERIC one:
+// the door's real manifest is named after its namespace and built per request by the gateway (src/gateway/webManifest.mjs,
+// nginx location = /manifest.webmanifest). So the kit's file is moved to pwa/manifest.fallback.webmanifest, what nginx
+// serves when the gateway's API does not answer; the page's <link rel="manifest"> stays /manifest.webmanifest.
+const PWA_OPTIONS = { name: PWA_FALLBACK_NAME, shortName: PWA_FALLBACK_NAME, themeColor: PWA_THEME_COLOR, backgroundColor: PWA_BACKGROUND_COLOR };
+function pwaManifestAsFallback() {
+  return {
+    name: 'netget-pwa-manifest-fallback',
+    apply: 'build',
+    enforce: 'post',
+    generateBundle(_o, bundle) {
+      const kit = bundle['manifest.webmanifest'];
+      if (!kit) throw new Error('netget-pwa-manifest-fallback: the PWA kit emitted no manifest.webmanifest');
+      delete bundle['manifest.webmanifest'];
+      this.emitFile({ type: 'asset', fileName: PWA_MANIFEST_FALLBACK_PATH.slice(1), source: kit.source });
+    },
+  };
+}
+
 // The @mui/system this app's @mui/material resolves (nested under it, or hoisted next to it).
 function muiSystemDir() {
   const nested = path.resolve(__dirname, 'node_modules/@mui/material/node_modules/@mui/system');
@@ -44,7 +72,7 @@ export default defineConfig(({ command }) => {
       : '[this.gui] package: its build (dist); `npm run dev:gui-source` compiles GUI from source');
   }
   return {
-  plugins: [react(), ...(guiSource ? [guiSource.plugin] : [])],
+  plugins: [react(), ...(guiSource ? [guiSource.plugin] : []), thisGuiPwa(PWA_OPTIONS), pwaManifestAsFallback()],
 
   ...(guiSource ? { define: { __GUI_VERSION__: JSON.stringify(guiSource.version) } } : {}),
 
@@ -58,6 +86,8 @@ export default defineConfig(({ command }) => {
     dedupe: ['react', 'react-dom', 'react/jsx-runtime', 'react-router', 'react-router-dom', 'this.gui', '@mui/material', '@emotion/react', '@emotion/styled'],
     alias: [
       ...(guiSource ? guiSource.aliases : []),
+      // The kit's browser half (favicon-theme.mjs: the tab icon follows the theme), from the same place as the plugin.
+      { find: /^this\.gui-pwa\//, replacement: `${GUI_PWA_DIR}/` },
       { find: 'netget.gui/compounds', replacement: path.join(NETGET_GUI, 'compounds/index.ts') },
       { find: 'netget.gui/molecules', replacement: path.join(NETGET_GUI, 'molecules/index.ts') },
       { find: 'netget.gui/atoms',     replacement: path.join(NETGET_GUI, 'atoms/index.ts') },

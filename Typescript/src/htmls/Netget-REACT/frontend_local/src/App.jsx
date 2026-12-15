@@ -1,11 +1,8 @@
-import { useCallback, useEffect, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useState } from 'react';
 import Box from '@mui/material/Box';
 import { LauncherPopoverProvider, MonadNamespaceCard } from 'this.gui';
 import { SeedSessionProvider, HostSurface, Cleaker, Me } from 'this.gui/react';
 import { SpecBoundary } from 'this.gui/devtools';
-import Home from './pages/Home.jsx';
-import Logs from './pages/Logs.jsx';
-import Domains from './pages/Domains.jsx';
 import MediaPage from './pages/Media/MediaPage.jsx';
 import TermsAndConditions from './components/Neurons/TermsAndConditions.jsx';
 import PrivacyPolicy from './components/Neurons/PrivacyPolicy.jsx';
@@ -15,8 +12,22 @@ import { resolveEntry, needsDeclaration, NETGET_DOCUMENT } from './session/entry
 import { createGatewayResolvers } from './session/gatewayCapabilities.js';
 import { gatewayDeps, browserStorage } from './session/gatewayCapabilitiesDefaults.js';
 import { useGatewayScope } from './session/useGatewayScope.js';
-import { offerGatewayDocument } from './session/offerGatewayDocument.js';
+import { offerGatewayDocument, atPanelPointer } from './session/offerGatewayDocument.js';
 import DoorRouter from './session/DoorRouter.jsx';
+import GatewayPointer from './session/GatewayPointer.jsx';
+
+// The panel's own pages (Dashboard, Domains, Logs) are loaded only where the panel is drawn: the machine's origin
+// (offerGatewayDocument.js servesPanel). Each is its own build chunk, fetched when the shell first renders it, so a
+// namespace's origin (localhost, where a person signs in) never loads or runs the admin code (GRO-50).
+const lazyPage = (load) => {
+  const Page = lazy(load);
+  return function LazyPage(props) {
+    return <Suspense fallback={null}><Page {...props} /></Suspense>;
+  };
+};
+const Home = lazyPage(() => import('./pages/Home.jsx'));
+const Logs = lazyPage(() => import('./pages/Logs.jsx'));
+const Domains = lazyPage(() => import('./pages/Domains.jsx'));
 
 // Home/Domains/Logs are plain components that take no props, so they never
 // forward data-gui-node-id to any DOM element — a SpecBoundary spec'd
@@ -202,6 +213,8 @@ function EntryApp() {
   // it is. undefined = still asking; otherwise the resolved entry.
   const asks = needsDeclaration({ host: HOST_NAME, boot: PROVIDER_BOOT });
   const [entry, setEntry] = useState(() => (asks ? undefined : resolveHere(null)));
+  // What the gateway declared (/main-server-namespace), kept for the /netget pointer. undefined: not asked (a namespace door).
+  const [declaredHere, setDeclaredHere] = useState(undefined);
   useEffect(() => {
     if (!asks) return undefined;
     const controller = new AbortController();
@@ -211,6 +224,7 @@ function EntryApp() {
       clearTimeout(timer);
       if (cancelled) return;
       const resolved = resolveHere(declared);
+      setDeclaredHere(declared);
       // Before Cleaker mounts: an old link to "/netget" on the main server's door is "/" (cleaker.me/netget/netget is not a page).
       if (resolved.canonicalPath) {
         window.history.replaceState(window.history.state, '', `${resolved.canonicalPath}${window.location.search}${window.location.hash}`);
@@ -230,6 +244,10 @@ function EntryApp() {
     });
   }, [entry, pathname, gatewayScope]);
   if (entry === undefined) return null;
+  // A namespace's origin at the gateway branch: the pointer to the machine's panel, never the panel itself.
+  if (atPanelPointer({ entry, pathname })) {
+    return <GatewayPointer namespace={entry.namespace || HOST_NAME} declared={declaredHere} />;
+  }
   const shell = (
     <Cleaker
       namespace={entry.namespace || HOST_NAME}

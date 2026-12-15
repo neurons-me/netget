@@ -8,7 +8,9 @@
 //     the GUI document. The address contributes which namespace and where it is reached (resolveEntry).
 //   * a gateway door (netget.site, localhost, …) is netget's app: the same `<Cleaker>` with NETGET_DOCUMENT and
 //     its pages on top of the GUI document, and how that door presents itself (rail icons left out, the node its
-//     position label points at).
+//     position label points at). The panel itself is drawn only on the machine's own origin (root mode, or the declared
+//     main server's door): on a namespace's origin (localhost, cleaker.me, a handle) /netget is a POINTER that leads there
+//     (offerGatewayDocument.js servesPanel / atPanelPointer / machinePanelAddress; GRO-50).
 //
 // What netget OFFERS on a gateway door is declared once, in NETGET_DOCUMENT. What a person can USE is decided by the
 // shell from the SELECTED link and the permissions it grants: Domains and Logs declare `requires: { capability }`

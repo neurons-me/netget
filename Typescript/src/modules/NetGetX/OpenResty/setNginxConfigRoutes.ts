@@ -734,8 +734,45 @@ ${proxyHeaders}
     }
 ` : '';
 
+  // ─── PWA (GRO-50, manifest option A) ───────────────────────────────────────────────────────────────────────────────
+  // The door's web app manifest is named after the namespace its Host stands for (src/gateway/webManifest.mjs), so it is
+  // built by the gateway's API, not shipped in the dist: an exact location, because without it location / (try_files)
+  // answered /manifest.webmanifest with index.html. When the API does not answer (down, refused, 5xx), nginx serves the
+  // generic manifest the front's build ships (pwa/manifest.fallback.webmanifest, from this.gui's PWA kit), so installing
+  // never breaks on a dead backend. /sw.js is the kit's service worker: from the root, never cached by the browser (a new
+  // build must replace it), scope "/". The icons (/pwa/*.png, /pwa/icon.svg) are ordinary build files (regex below).
+  const pwaManifestFallbackPath = '/pwa/manifest.fallback.webmanifest';
+  const pwaLocations = `
+    # PWA: the door's manifest, named after its namespace (gateway API), else the build's generic one.
+    location = /manifest.webmanifest {
+        proxy_pass ${gatewayUpstream}/manifest.webmanifest;
+${proxyHeaders}
+        proxy_connect_timeout 2s;
+        proxy_read_timeout 5s;
+        proxy_intercept_errors on;
+        error_page 404 500 502 503 504 = @pwa_manifest_fallback;
+    }
+
+    location @pwa_manifest_fallback {
+        root ${distRoot};
+        types { }
+        default_type application/manifest+json;
+        add_header Cache-Control "no-cache" always;
+        try_files ${pwaManifestFallbackPath} =404;
+    }
+${isDevFrontend ? '' : `
+    # PWA: the service worker, from the root of the build, revalidated on every load.
+    location = /sw.js {
+        root ${distRoot};
+        try_files $uri =404;
+        add_header Cache-Control "no-cache" always;
+        add_header Service-Worker-Allowed "/" always;
+    }
+`}`;
+
   const mainServerLocations = `
 ${doorEntryServerDirectives}${rootLocation}
+${pwaLocations}
 ${isDevFrontend ? netgetPanelErrorLocation : ''}
 
     # Networks API -- networks.lua itself owns authorization (is_local_request()

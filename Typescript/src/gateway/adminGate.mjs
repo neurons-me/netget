@@ -27,6 +27,8 @@ import { isInternalRequest } from 'monad.ai';
 export const PUBLIC_ROUTES = new Set([
   'GET /gateway-identity',
   'GET /main-server-namespace',
+  // The door's web app manifest (webManifest.mjs): the namespace's name and the icons, what any browser installing it reads.
+  'GET /manifest.webmanifest',
   'GET /domains',
   'GET /domains/:parent/subdomains',
   'GET /healthcheck',

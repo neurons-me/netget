@@ -102,7 +102,14 @@ Read-only protects against accidental edits. It does not make files immutable ag
 
 **Design proposal, not a current guarantee.** Today an app can share a browser origin with the panel or a user's session. Do not treat the tree overlay as safe isolation for untrusted app code.
 
-The recommendation is a separate execution origin for each app and user context. A trusted netget view could keep `ana.localhost/apps/wiki/` in the address bar while framing isolated app code. The additional host would be transport, not a new namespace or claim.
+The current boundaries are different on the two hosts:
+
+- `localhost/apps/wiki/` shares the admin panel's origin and can access browser-held credentials available to JavaScript in that origin. Whether a particular operation also needs a signed proof depends on its API.
+- `ana.localhost/apps/wiki/` already has a different origin from the `localhost` panel, assuming the same scheme and port. It shares **Ana's** origin with her other apps and namespace page, including any browser storage or sessions kept there.
+
+The recommendation is a separate execution origin for each app and user context. A trusted netget view could keep `ana.localhost/apps/wiki/` in the address bar while framing isolated app code. The additional host would be transport, not a new namespace or claim. Those execution hosts need resolution and certificates configured by the installation; they are not currently installed by this model.
+
+A smaller first milestone is moving root app code out of the panel origin and checking that user origins expose no reusable privileged session. That reduces the immediate credential risk but does not establish isolation between Ana's apps or protect their shared storage. With separate hosts, panel cookies must be host-only (no `Domain` attribute); ports alone do not isolate cookies.
 
 The app would request narrowly authorized `.me` operations through a checked channel. It would receive neither the panel's token nor a general signing key. This needs an explicit permission contract, API enforcement and browser tests before activation; the illustration above does not implement it.
 

@@ -105,6 +105,8 @@ The current runner first requires a clean baseline, then distinguishes a named l
 
 **Operator-reported after the corrections:** 16/16 mutations detected; the door test and previously red `door-entry-point` passed; the full suite passed on its second run. The first run failed because the `treeKeys` refactor reexported functions without importing them for local use; that defect was then corrected. These are reported results, not a fresh full-suite run by this documentation page.
 
+The three operator-reported door mutations exercised through OpenResty are separate from these 16: remove the door check, treat unknown reservations as free, or let an announcement reserve a name. They must not be included in the 16/16 count.
+
 The mutation list is deliberately selected. It does not mean that all possible defects have been tested. OpenResty tests can skip when its binary is absent; a skipped integration is not a verified platform.
 
 ## Focused rerun while writing these docs

@@ -121,6 +121,13 @@ local function loopback_literal(endpoint)
   return (tostring(endpoint or ""):gsub("^(https?://)[Ll][Oo][Cc][Aa][Ll][Hh][Oo][Ss][Tt]([:/]?)", "%1127.0.0.1%2"))
 end
 
+-- Apps of the tree by path (lib/app_tree.lua): served first where the block turns it on ($netget_app_tree); anything
+-- that is not an app of the tree goes on below exactly as before.
+do
+  local ok, app_tree = pcall(require, "lib.app_tree")
+  if ok and app_tree.handle() then return end
+end
+
 local host = (ngx.var.host or ""):lower()
 host = host:match("^([^:]+)") or host
 

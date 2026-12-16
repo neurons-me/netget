@@ -179,7 +179,20 @@ Limits, checked against `.me` (`me/Typescript/src/evaluator.ts`, 2026-12-15):
    `/apps/<name>` to `/apps/<name>/`, serves a file or the app's `index.html`; an owner's name that is not served is a 404
    with its reason; `/apps` alone, unknown names, nested names, IP literals and unsafe paths go where they went before.
    `<name>.<root>` no longer serves an app. `dev-env app publish ... [--as <agent>] [--inherit]`, `apps [--as <agent>]`.
-5. In nginx (the `*.localhost` and admin blocks) -- next. 6. The panel's view on the machine address.
+5. **Serving by path in nginx** (built, tested through a disposable OpenResty in `tests/apps-by-path-openresty.test.ts`;
+   not installed in the machine's nginx). The `*.localhost` block and the admin block set `$netget_app_tree`; their
+   handlers (`surface_proxy.lua`, `monad_proxy.lua`) first call `lua/lib/app_tree.lua`, which asks the gateway's API
+   through an internal subrequest (`/__netget_app_resolve` -> `GET /__netget/app-resolve`, `src/runtime/appResolve.ts`)
+   and serves the release's file from an internal location over sitesDir (`/__netget_sites/`, `Cache-Control: no-cache`),
+   redirects `/apps/<name>` to `/apps/<name>/`, or answers 404 with the reason. Anything else (not an app of the tree,
+   not GET/HEAD, the API down or unreadable tree) returns to the handler, which goes on exactly as before: the root's
+   monad under `*.localhost`, the registry of processes under `/apps/<name>` of the admin block (so `127.0.0.1/apps/x`
+   keeps its old meaning). `/sites/<name>` on the admin block had no meaning: a site the tree does not serve is a 404.
+   A symlink inside a release that leads out of it is refused. Limits: a registered process app in `dist` frontend mode
+   gets an exact `^~ /apps/<name>/` block that nginx prefers, so it shadows a tree app of the same name on the admin
+   block; in dev frontend mode the vite asset regex takes `/apps/<name>/*.js` on the admin block. Public domains (VM) do
+   not turn it on.
+6. The panel's view on the machine address -- next.
 
 ### Open
 

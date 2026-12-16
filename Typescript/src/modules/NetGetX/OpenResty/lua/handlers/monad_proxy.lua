@@ -188,6 +188,13 @@ end
 -- gates of the app's last known registration (exposure, guest trust). Anyone else gets the same 503/404 as before,
 -- and nothing is started. If the library is missing nothing is started either (fail closed).
 
+-- Apps of the tree by path (lib/app_tree.lua): served first where the block turns it on ($netget_app_tree); anything
+-- that is not an app of the tree goes on below exactly as before.
+do
+  local ok, app_tree = pcall(require, "lib.app_tree")
+  if ok and app_tree.handle() then return end
+end
+
 local wanted = normalize_token(ngx.var.monad_proxy_name)
 local app = find_monad(wanted)
 

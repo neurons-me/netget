@@ -11,6 +11,7 @@ import {
 } from './mainServerFrontend.ts';
 import { MKCERT_CERT_PATH, MKCERT_KEY_PATH } from '../Domains/SSL/mkcert/mkcert.ts';
 import { getDomainMapPath } from '../../../runtime/domainMap.ts';
+import { sitesDir } from '../../../runtime/appTree.ts';
 import { readReportedApps } from '../../../runtime/appRegistry.ts';
 import { doorDenyRules } from './doorDenyRules.ts';
 import { letsEncryptLiveRoot } from '../../../runtime/letsEncryptPaths.ts';
@@ -733,6 +734,44 @@ ${proxyHeaders}
         access_log off;
     }
 ` : '';
+
+  // ─── Apps of the tree, by path (docs/AppsInTheTree.md step 5, lua/lib/app_tree.lua) ─────────────────────────────────
+  // `<root>/apps/<name>/` and `<handle>.<root>/apps/<name>/`: the handler of the block (surface_proxy.lua, monad_proxy.lua)
+  // asks the gateway's API what the tree says through an internal subrequest, and serves the file of the live release
+  // from an internal location over sitesDir, or goes on as before when the path is not an app of the tree. Turned on per
+  // block with $netget_app_tree: the `*.localhost` block and the admin block (localhost / 127.0.0.1) only.
+  // proxy_pass carries variables here, so its host must be a literal address (no resolver): `localhost` -> 127.0.0.1.
+  const appTreeUpstream = gatewayUpstream.replace(/^http:\/\/localhost:/, 'http://127.0.0.1:');
+  const appTreeSitesDir = sitesDir(xConfig).replaceAll('\\', '/');
+  const appTreeLocations = `
+    # Apps of the tree, by path (lib/app_tree.lua): what the tree declares under /apps/<name>, /sites/<name>.
+    set $netget_app_tree 1;
+    location = /__netget_app_resolve {
+        internal;
+        proxy_pass ${appTreeUpstream}/__netget/app-resolve$is_args$args;
+        proxy_set_header Host $host;
+        proxy_set_header X-Monad-Internal-Token "";
+        proxy_pass_request_body off;
+        proxy_set_header Content-Length "";
+        proxy_connect_timeout 2s;
+        proxy_read_timeout 5s;
+    }
+    location ^~ /__netget_sites/ {
+        internal;
+        alias ${appTreeSitesDir}/;
+        add_header Cache-Control "no-cache" always;
+    }
+`;
+  // In the admin block /apps/<name> already reaches monad_proxy.lua (which asks first); /sites/<name> has no other meaning
+  // there, so a site the tree does not serve is a plain 404.
+  const appTreeAdminSitesLocation = `
+    location ~ ^/sites/[^/]+ {
+        rewrite_by_lua_block {
+            local ok, app_tree = pcall(require, "lib.app_tree")
+            if not (ok and app_tree.handle()) then return ngx.exit(404) end
+        }
+    }
+`;
 
   // ─── PWA (GRO-50, manifest option A) ───────────────────────────────────────────────────────────────────────────────
   // The door's web app manifest is named after the namespace its Host stands for (src/gateway/webManifest.mjs), so it is
@@ -1819,7 +1858,7 @@ ${doorDeny}
     error_log  ${layout.logDir}/netget_error.log warn;
 ${vendorLocations}
 ${namespaceAssetLocations}
-
+${appTreeLocations}
     location / {
         # No OPTIONS short-circuit here: a preflight goes to the monad like any other request, and the monad's own CORS
         # answers it. A bare "return 204" (no Access-Control-* headers) made every cross-origin call a browser makes to a
@@ -1888,7 +1927,7 @@ ${sslDirectives}
     set $netget_logs_path ${layout.logDir};
     access_log ${layout.logDir}/netget_access.log netget_access;
     error_log  ${layout.logDir}/netget_error.log warn;
-
+${appTreeLocations}${appTreeAdminSitesLocation}
 ${mainServerLocations}
 
 }

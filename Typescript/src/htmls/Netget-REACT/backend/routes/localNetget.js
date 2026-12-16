@@ -24,6 +24,7 @@ import {
 } from "../../../../kernel/domainStore.ts";
 import { readDomains, readDomain, monadTreeReader } from "../../../../runtime/domainRead.ts";
 import { readAppTree, describeApps, sitesDir } from "../../../../runtime/appTree.ts";
+import { decideAppRequest } from "../../../../runtime/appResolve.ts";
 import { getNetgetMonadOrigin, getGatewayRootNamespace } from "../../../../kernel/netgetMonadProcess.ts";
 import { resolveSurface } from "../../../../kernel/topologyResolver.ts";
 import { loadOrCreateXConfig } from "../../../../modules/NetGetX/config/xConfig.ts";
@@ -776,6 +777,35 @@ router.get('/apps-tree', async (req, res) => {
     const domains = await readDomains().catch(() => []);
     const out = describeApps(view, sitesDir(getNetgetDataDir()), domains, { withFolders: await mayReadGatewayConfig(req) });
     res.json({ success: true, root, ...out });
+});
+
+// nginx asks here before it serves anything under /apps/<name> or /sites/<name> (docs/AppsInTheTree.md, step 5): Lua's
+// lib/app_tree.lua makes an internal subrequest with the request's Host and its original URI (?u=), and acts on the JSON:
+//   { kind: "file", file }            serve that file, relative to sitesDir (an internal location over sitesDir)
+//   { kind: "redirect", location }    /apps/<name> -> /apps/<name>/
+//   { kind: "refused", name, owner, reason }   the owner declared that name and it is not served: 404 with the reason
+//   { kind: "fallback", why }         not an app of the tree: what answered that path before
+// Public: it discloses what the tree already does. A tree that cannot be read is a fallback, never an app in its place.
+let appRootViewCache = { at: 0, root: "", view: null };
+router.get('/__netget/app-resolve', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const uri = String(req.query.u || '');
+    const method = String(req.query.m || 'GET');
+    if (!uri.startsWith('/')) return res.json({ kind: 'fallback', why: 'no uri' });
+    try {
+        const { root, read } = await monadTreeReader();
+        const now = Date.now();
+        if (!appRootViewCache.view || appRootViewCache.root !== root || now - appRootViewCache.at > 2000) {
+            appRootViewCache = { at: now, root, view: await readAppTree(root, read) };
+        }
+        const decision = await decideAppRequest({
+            host: String(req.headers.host || ''), uri, method, root, read,
+            sites: sitesDir(getNetgetDataDir()), rootView: appRootViewCache.view,
+        });
+        return res.json(decision);
+    } catch {
+        return res.json({ kind: 'fallback', why: 'tree unreadable' });
+    }
 });
 
 // Which namespace this netget instance's own monad is designated as —

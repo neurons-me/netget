@@ -1,5 +1,5 @@
 -- lua/lib/networks_db.lua
--- Lightweight file-based replacement for sqlite-backed networks DB
+-- Lightweight file-based networks store
 -- Persists to /opt/.get/networks.json to mirror prior location semantics.
 local cjson = require('cjson')
 

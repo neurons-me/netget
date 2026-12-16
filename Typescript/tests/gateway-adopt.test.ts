@@ -85,7 +85,9 @@ assert.equal(fs.statSync(path.join(monadsHome, 'local', 'env.json')).mode & 0o77
 {
   const savedSeed = process.env.NETGET_GATEWAY_SEED;
   delete process.env.NETGET_GATEWAY_SEED;
-  fs.writeFileSync(path.join(dataDir, 'domains.db'), 'legacy state');
+  // An owner claim is the existing-installation signal (a sqlite domains.db no longer counts since 2026-12-16).
+  fs.mkdirSync(path.join(dataDir, 'runtime'), { recursive: true });
+  fs.writeFileSync(path.join(dataDir, 'runtime', 'gateway-claims.json'), JSON.stringify({ owner: 'legacy-owner' }));
   fakeMonad('legacy', 'legacy.example', 8170);
   await assert.rejects(
     () => adoptMonadAsGateway({ monad: 'legacy', useGatewaySeed: true }),

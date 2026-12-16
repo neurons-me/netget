@@ -29,7 +29,7 @@ interface DomainMenuAnswers {
 }
 
 /**
- * Obtiene los dominios de la base de datos SQLite3.
+ * Obtiene los dominios del store (domainStore, respaldado por el kernel).
  * @returns Promesa que se resuelve con la lista de dominios.
  */
 const getDomainsFromDB = async (): Promise<FormattedDomain[]> => {

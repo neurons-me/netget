@@ -8,7 +8,6 @@ import archiver from 'archiver';
 import path from 'path';
 
 interface SyncConfig {
-    localDbPath: string;
     remoteServer: string;
     remoteApiKey: string;
     projectsBasePath: string;
@@ -67,7 +66,7 @@ export class NetGetSync {
     }
 
     /**
-     * Read local NetGet configuration from SQLite database
+     * Read the local domain records (kernel-backed domainStore)
      */
     async readLocalConfig(): Promise<DomainConfig[]> {
         const rows = await readDomains();

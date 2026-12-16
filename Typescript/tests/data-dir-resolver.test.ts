@@ -28,7 +28,6 @@ const ALLOWED = new Map<string, string>([
   ['utils/netgetPaths.js', 'the resolver itself'],
   ['utils/localEnvironment.cli.ts', 'the read-only probe (checked below: it honors NETGET_DATA_DIR first)'],
   ['scripts/init_dirs.ts', 'creates the dev/static folders under ~/.get at install; not the runtime data directory'],
-  ['netget.cli.ts', 'the legacy --sqlite-path default, an explicit /opt/.get for the old domains.db'],
 ]);
 const pattern = /process\.env\.NETGET_DATA_DIR\s*\|\||homedir\(\)\s*,\s*['"]\.get['"]/;
 const found: string[] = [];

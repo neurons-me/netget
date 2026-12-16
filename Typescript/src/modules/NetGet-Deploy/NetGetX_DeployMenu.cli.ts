@@ -5,18 +5,14 @@ import { NetGetSync } from './lib/netgetSync.ts';
 import fs from 'fs/promises';
 import path from 'path';
 import NetGetMainMenu from '../netget_MainMenu.cli.ts';
-import { getNetgetDataDir } from '../../utils/netgetPaths.js';
 import { loadOrCreateXConfig } from '../NetGetX/config/xConfig.ts';
 
-const netgetDir = getNetgetDataDir();
-const sqliteDatabasePath: string = netgetDir + '/domains.db';
 const homeDir = process.env.HOME || process.env.USERPROFILE || '';
 const deployConfigDefaultPath = path.join(homeDir, '.this', 'me', 'deploy.config.json');
 const mainServerName: string = (await loadOrCreateXConfig()).mainServerName || '';
 const remoteApiKey: string = (await loadOrCreateXConfig()).remoteApiKey || 'your-api-key-here';
 
 interface DeployConfig {
-    localDbPath: string;
     remoteServer: string;
     remoteApiKey: string;
     projectsBasePath: string;
@@ -40,7 +36,6 @@ async function createSyncInstance(configPath: string): Promise<NetGetSync | null
     const config = await loadConfig(configPath);
     if (!config) return null;
     return new NetGetSync({
-        localDbPath: config.localDbPath,
         remoteServer: config.remoteServer,
         remoteApiKey: config.remoteApiKey,
         projectsBasePath: config.projectsBasePath
@@ -84,7 +79,6 @@ export default async function netGetXDeployMenu(): Promise<void> {
                     default: deployConfigDefaultPath
                 });
                 const config: DeployConfig = {
-                    localDbPath: sqliteDatabasePath,
                     remoteServer: mainServerName,
                     remoteApiKey: remoteApiKey,
                     projectsBasePath: '/var/www',
@@ -101,7 +95,6 @@ export default async function netGetXDeployMenu(): Promise<void> {
                     console.log(chalk.yellow('\nPlease edit the configuration file with your settings:'));
                     console.log(`   - remoteServer: Your remote NetGet server URL`);
                     console.log(`   - remoteApiKey: Your API key for authentication`);
-                    console.log(`   - localDbPath: Path to your local NetGet database`);
                     console.log(`   - projectsBasePath: Remote base path for your projects`);
                 } catch (error: any) {
                     console.log(chalk.red(`Failed to create config: ${error.message}`));
@@ -156,19 +149,10 @@ export default async function netGetXDeployMenu(): Promise<void> {
                 const loadedConfig = await loadConfig(config);
                 if (!loadedConfig) break;
                 console.log(chalk.blue('Validating configuration...\n'));
-                const required: (keyof DeployConfig)[] = ['remoteServer', 'remoteApiKey', 'localDbPath'];
+                const required: (keyof DeployConfig)[] = ['remoteServer', 'remoteApiKey'];
                 const missing = required.filter(field => !loadedConfig[field]);
                 if (missing.length > 0) {
                     console.log(chalk.red(`Missing required fields: ${missing.join(', ')}`));
-                    break;
-                }
-                try {
-                    await fs.access(loadedConfig.localDbPath);
-                    console.log(chalk.green('Local database accessible'));
-                    console.log(chalk.gray(`Path: ${loadedConfig.localDbPath}`));
-                } catch {
-                    console.log(chalk.red(`Local database not accessible: ${loadedConfig.localDbPath}`));
-                    console.log(chalk.gray(`Path: ${loadedConfig.localDbPath}`));
                     break;
                 }
                 try {

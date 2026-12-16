@@ -105,8 +105,8 @@ async function installWithApt(): Promise<void> {
 
     await handlePermission(
         'install OpenResty packages with apt',
-        `sh -c 'apt update && apt install -y openresty luarocks && luarocks install lsqlite3'`,
-        `Run manually:\nsudo apt update\nsudo apt install -y openresty luarocks\nsudo luarocks install lsqlite3\n\nIf openresty is not found, add the official repository first:\n${getInstallInstructions()}`
+        `sh -c 'apt update && apt install -y openresty luarocks'`,
+        `Run manually:\nsudo apt update\nsudo apt install -y openresty luarocks\n\nIf openresty is not found, add the official repository first:\n${getInstallInstructions()}`
     );
     await postInstallCheck();
 }

@@ -1,6 +1,6 @@
 // domainsMigrate.ts -- `netget domains-migrate`: moves the old domain records into the root's tree.
 //
-// Sources: the old kernel store (users.<owner>.domains, the default) or a pre-.me sqlite file (--from-sqlite).
+// Source: the old kernel store (users.<owner>.domains).
 // Without --apply it only plans and prints: what would be written, what the tree already holds the same, what it holds
 // differently (a conflict, never overwritten), what belongs to another owner (that owner signs it in their own node),
 // and what has no routing type. With --apply each planned record is written signed by the ROOT's owner

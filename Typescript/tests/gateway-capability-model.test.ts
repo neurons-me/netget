@@ -24,7 +24,6 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { execFileSync } from 'node:child_process';
 import ME from 'this.me';
 import cleaker from 'cleaker';
 
@@ -50,7 +49,6 @@ const auditPath = path.join(dataDir, 'runtime', 'audit.log');
 const metadataPath = path.join(dataDir, 'runtime', 'domain-metadata.json');
 const domainMapPath = path.join(dataDir, 'runtime', 'domain-map.json');
 const domainMapVersionPath = path.join(dataDir, 'runtime', 'domain-map.version');
-const sqliteDbPath = path.join(dataDir, 'domains.db');
 
 // ---------------------------------------------------------------------------
 // Signing helpers — mirror useCleakerAuth.ts exactly (canonicalJson, nonce,
@@ -132,14 +130,6 @@ function readAuditLines(): any[] {
 function readMetadata(): Record<string, any> {
     if (!fs.existsSync(metadataPath)) return {};
     return JSON.parse(fs.readFileSync(metadataPath, 'utf8'));
-}
-
-function sqliteRowForDomain(domain: string): string {
-    try {
-        return execFileSync('sqlite3', ['-json', sqliteDbPath, `SELECT * FROM domains WHERE domain = '${domain}'`], { encoding: 'utf8' }).trim();
-    } catch {
-        return '';
-    }
 }
 
 // Lua's version-gated claims cache needs a beat to notice a bumped version.
@@ -306,7 +296,6 @@ async function main() {
         console.log('\n[3] Side-effect safety');
         {
             const domainMapBefore = fs.existsSync(domainMapVersionPath) ? fs.readFileSync(domainMapVersionPath, 'utf8') : null;
-            const dbRowBefore = sqliteRowForDomain(domain1);
 
             const metadata = readMetadata();
             assert.equal(metadata[domain1]?.description, 'allowed value', 'metadata sidecar has the write from category 2');
@@ -314,10 +303,7 @@ async function main() {
             const domainMapAfter = fs.existsSync(domainMapVersionPath) ? fs.readFileSync(domainMapVersionPath, 'utf8') : null;
             assert.equal(domainMapAfter, domainMapBefore, 'domain-map.version unchanged — metadata writes never touch routing');
 
-            const dbRowAfter = sqliteRowForDomain(domain1);
-            assert.equal(dbRowAfter, dbRowBefore, 'domains.db has no row for this domain, before or after — metadata write never touched it');
-            assert.equal(dbRowAfter, '', 'domains.db genuinely has no row for a domain that was only ever metadata-written (sqlite3 -json prints nothing for zero matching rows)');
-            console.log('  ✓ successful write touched only domain-metadata.json — domains.db and domain-map untouched');
+            console.log('  ✓ successful write touched only domain-metadata.json — domain-map untouched');
         }
         {
             // a denied write must not create even a partial entry

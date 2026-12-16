@@ -8,8 +8,8 @@
  *   - The persisted seed is independent of the machine hostname AND of
  *     whatever domain/namespace an operator later configures.
  *   - Two separate fresh installations get two different seeds (and ids).
- *   - An installation with existing state (an owner claim, or a legacy
- *     domains.db) but no ledger-identity.json yet is a migration case, not
+ *   - An installation with existing state (an owner claim) but no
+ *     ledger-identity.json yet is a migration case, not
  *     a fresh install: it keeps resolving to the old hostname-derived seed,
  *     and — critically — nothing gets silently written over it.
  *   - A ledger-identity.json that EXISTS but is corrupt/unreadable is a
@@ -19,7 +19,7 @@
  *     silently fall back to the old hostname-derived seed (which would be
  *     switching this ledger to a different identity, not recovering the
  *     one it had) — regardless of whether the legacy-installation signals
- *     (owner claim / domains.db) are present or not.
+ *     (an owner claim) are present or not.
  *   - A ledger-identity.json that is simply MISSING is not automatically a
  *     legacy install either: a separate durable marker file, written
  *     alongside the identity file on every fresh install, records that
@@ -128,13 +128,13 @@ assert.equal(installCResolution.isNew, false);
 assert.equal(installCResolution.seedHex, legacySeed, 'a migration-pending installation must keep resolving to the old hostname-derived seed');
 assert.ok(!fs.existsSync(path.join(installC, 'ledger-identity.json')), 'a migration-pending installation must NOT get a silently generated ledger-identity.json');
 
-// 6b) Same guarantee via the other existing-installation signal: a legacy
-// domains.db file, with no owner claim at all.
+// 6b) A leftover sqlite domains.db is no longer an existing-installation signal (that store was removed on
+// 2026-12-16; every installation that had one is empty or already has a ledger identity). Only the owner claim counts.
 const installD = freshDataDir('install-d');
 fs.writeFileSync(path.join(installD, 'domains.db'), '', 'utf8');
 const installDResolution = withDataDir(installD, () => resolveLedgerIdentity());
-assert.equal(installDResolution.requiresMigration, true, 'a legacy domains.db alone must also be treated as existing-installation state');
-assert.ok(!fs.existsSync(path.join(installD, 'ledger-identity.json')));
+assert.equal(installDResolution.requiresMigration, false, 'a leftover domains.db alone is not existing-installation state');
+assert.equal(installDResolution.isNew, true);
 
 // 7) A corrupted ledger-identity.json on an installation that ALSO has
 // existing-installation state (an owner claim) must not fall back to the

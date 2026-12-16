@@ -26,7 +26,7 @@
  *     master key for anything that hangs off it.
  *   - Existing installations are never silently migrated. If this
  *     installation already shows signs of prior use (a recorded gateway
- *     owner, or a legacy domains.db) but has no identity file yet, this
+ *     owner) but has no identity file yet, this
  *     resolves to the OLD hostname-derived seed unchanged — exactly what
  *     it already was — and reports `requiresMigration: true` rather than
  *     inventing a new identity that would silently orphan whatever already
@@ -140,23 +140,18 @@ function writeInitializationMarker(identity: LedgerIdentity): void {
   fs.renameSync(tmpPath, outPath);
 }
 
-// Deliberately duplicated one-line path joins — not imports — of
-// GatewayClaimsManager.ts's getGatewayClaimsPath() and the legacy
-// domains.db path domainStore.ts/surface_resolution.lua both use. This
-// module sits BELOW netgetMonadProcess.ts, which both of those import;
-// importing either of them here would be a circular dependency.
+// Deliberately a duplicated one-line path join — not an import — of
+// GatewayClaimsManager.ts's getGatewayClaimsPath(). This module sits BELOW
+// netgetMonadProcess.ts, which that file imports; importing it here would
+// be a circular dependency.
 function getGatewayClaimsPathForDetectionOnly(): string {
   return path.join(getNetgetDataDir(), 'runtime', 'gateway-claims.json');
 }
 
-function getLegacyDomainsDbPath(): string {
-  return path.join(getNetgetDataDir(), 'domains.db');
-}
-
 /**
  * True when this installation shows any sign of having run before this
- * module existed — an owner already anchored, or a legacy domains.db on
- * disk. Deliberately conservative (either signal is enough): the cost of
+ * module existed — an owner already anchored. (A legacy sqlite domains.db
+ * used to count too; that store is gone, removed 2026-12-16.) The cost of
  * a false positive here is only "prints a migration notice and keeps
  * using the old seed a bit longer than strictly necessary"; the cost of a
  * false negative is silently generating a new ledger identity out from
@@ -168,10 +163,9 @@ function hasExistingInstallationState(): boolean {
     const claims = JSON.parse(raw);
     if (claims && typeof claims.owner === 'string' && claims.owner.trim()) return true;
   } catch {
-    // Missing/unreadable/unparseable claims file is not itself a signal
-    // either way — fall through to the other check.
+    // Missing/unreadable/unparseable claims file is not itself a signal.
   }
-  return fs.existsSync(getLegacyDomainsDbPath());
+  return false;
 }
 
 function generateSeedHex(): string {
@@ -341,7 +335,7 @@ export function resolveLedgerIdentity(): LedgerIdentityResolution {
     // (rather than by each caller) so every path that resolves this
     // installation's identity — not just startNetgetMonad() — surfaces it.
     console.warn(
-      "[netget] This installation has existing state (an owner claim or a legacy domains.db) " +
+      "[netget] This installation has existing state (an owner claim) " +
       "but no persisted ledger-identity.json. Still using the old hostname-derived seed for " +
       "continuity — nothing was overwritten. Migrating to a persisted, hostname-independent " +
       "identity requires an explicit step; see ledgerIdentity.ts."

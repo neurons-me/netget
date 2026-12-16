@@ -1,12 +1,12 @@
 # NetGet Deploy
 
-Deployment and synchronization utilities that pair the `netget` CLI with the remote deployer API. The code in [netget.cli.ts](../netget.cli.ts) uses the classes in this folder to read local SQLite domain data, package projects, and push them to a remote server that runs the deployer endpoints.
+Deployment and synchronization utilities that pair the `netget` CLI with the remote deployer API. The code in [netget.cli.ts](../netget.cli.ts) uses the classes in this folder to read the local domain records (kernel-backed `domainStore`), package projects, and push them to a remote server that runs the deployer endpoints.
 
 ## What the CLI actually does
 
 - **Interactive menu**: Running `netget` with no arguments opens the NetGet main menu (see [netget.cli.ts](../netget.cli.ts)).
 - **Non-interactive deploy**: `netget deploy <username> <secret>` authenticates against a local credentials file, then uses `NetGetSync` to push domain configs and optional project bundles.
-- **Config-driven sync**: When `--include-projects` is set (without `--targets`), the CLI reads all domains from the local SQLite database and syncs configs; it also deploys every non-`server` target it finds.
+- **Config-driven sync**: When `--include-projects` is set (without `--targets`), the CLI reads all domains from the local domain store and syncs configs; it also deploys every non-`server` target it finds.
 - **Target-driven deploy**: With `--targets`, the CLI packages the given paths and deploys them to the remote server. Domains are inferred from the path prefix (e.g., `example.com/var/www/site`) unless `--domain` is provided.
 
 ## Inputs and configuration
@@ -18,7 +18,6 @@ The CLI can read a JSON file (default `~/.this/me/deploy.config.json`) when `--c
 {
   "remoteServer": "https://your-remote-server.com",
   "remoteApiKey": "your-api-key",
-  "localDbPath": "/path/to/domains.db",
   "projectsBasePath": "/var/www"
 }
 ```
@@ -60,7 +59,7 @@ Enable debug logging with `NETGET_DEBUG=1` (prints argv and early state).
 
 ## Local sync logic (NetGetSync)
 
-- Reads domains from the SQLite `domains` table (`domain, subdomain, email, sslMode, sslCertificate, sslCertificateKey, target, type, projectPath, owner`).
+- Reads domains from the kernel-backed `domainStore` (`getDomains()`).
 - Checks remote health at `GET /deploy/health` (Bearer token required).
 - Syncs domain configs via `POST /deploy/sync/domains` with `{ domains, timestamp }`.
 - Packages projects into ZIP archives (excludes `node_modules`, `.git`, `.env`, logs, `dist`, `build`, `.DS_Store`).
@@ -68,7 +67,7 @@ Enable debug logging with `NETGET_DEBUG=1` (prints argv and early state).
 
 ## Remote deployer behavior (RemoteDeployer)
 
-- Stores domain records in SQLite (defaults to `getNetgetDataDir()/domains.db`).
+- Stores domain records through the kernel-backed `domainStore` (`storeConfigInDB`).
 - Writes deployments to `<projectsBasePath>/<domain>/dist` (defaults to `/var/www`).
 - On upload, replaces existing `dist`, unzips the bundle, attempts `npm install --production`, and runs `npm run build` when a build script exists.
 - Exposes helpers to read configs (`GET /deploy/sync/domains`), update configs (`POST /deploy/sync/domains`), deploy bundles (`POST /deploy/sync/deploy`), and report health (`GET /deploy/health`).

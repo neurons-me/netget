@@ -12,47 +12,15 @@
 --   alias was retired from the admin block (only localhost/127.0.0.1 answer
 --   there), so listing it advertised a name that does not resolve.
 --
---   surfaces — real registered domains, each one a monad-resolved app.
+-- The `surfaces` action (registered domains) read a sqlite store that no longer exists; domains live in the tree and
+-- are listed by GET /domains. Removed 2026-12-16.
 --
 -- No writes, no monad, no .me kernel — see AGENTS.md Slice 2 scope.
 
 local cjson = require "cjson.safe"
 
-local function getNetgetDataDir()
-  local env_dir = os.getenv("NETGET_DATA_DIR")
-  if env_dir and env_dir ~= "" then return env_dir end
-  if ngx and ngx.var and ngx.var.NETGET_DATA_DIR and ngx.var.NETGET_DATA_DIR ~= "" then
-    return ngx.var.NETGET_DATA_DIR
-  end
-  return os.getenv("HOME") .. "/.get"
-end
-
-local netgetDir = getNetgetDataDir()
-local sqliteDatabasePath = netgetDir .. "/domains.db"
-
 local function set_json()
   ngx.header["Content-Type"] = "application/json; charset=utf-8"
-end
-
-local function exec_sql(query)
-  local cmd = string.format("sqlite3 -json '%s' \"%s\"", sqliteDatabasePath, query)
-  local f = io.popen(cmd)
-  if not f then return nil end
-  local out = f:read("*a")
-  f:close()
-  return out
-end
-
-local function optional_string(value)
-  if type(value) == "string" then return value end
-  return ""
-end
-
-local function is_control_entrypoint(host)
-  if host == "" then return true end
-  if host == "localhost" or host == "127.0.0.1" or host == "local.netget" then return true end
-  if _G.MAIN_SERVER_NAME and host == _G.MAIN_SERVER_NAME then return true end
-  return false
 end
 
 -- Is the peer a process on THIS machine? Loopback only: a peer on the LAN reaches this server by an address of its
@@ -91,60 +59,9 @@ local function list_entrypoints()
   ngx.say(cjson.encode({ success = true, entrypoints = entrypoints }))
 end
 
--- status rule for a registered domain, using only fields already on record
--- (no live DNS/cert audit — see AGENTS.md Slice 2 scope):
---   sslMode off/none/empty              -> active (http-only, working)
---   sslMode set, cert paths on record   -> active
---   sslMode set, no cert paths yet      -> pending_cert
-local function surface_status(row)
-  local sslMode = string.lower(optional_string(row.sslMode))
-  if sslMode == "" or sslMode == "off" or sslMode == "none" then
-    return "active"
-  end
-  local hasCert = optional_string(row.sslCertificate) ~= ""
-    and optional_string(row.sslCertificateKey) ~= ""
-  if hasCert then return "active" end
-  return "pending_cert"
-end
-
-local function list_surfaces()
-  set_json()
-  local out = exec_sql("SELECT domain, subdomain, sslMode, sslCertificate, sslCertificateKey FROM domains")
-  if not out or out == "" then out = "[]" end
-  local ok, rows = pcall(cjson.decode, out)
-  if not ok or not rows then rows = {} end
-
-  local surfaces = {}
-  for _, row in ipairs(rows) do
-    local domain = optional_string(row.domain)
-    local subdomain = optional_string(row.subdomain)
-    local publicHost = domain
-    if subdomain ~= "" and subdomain ~= domain then
-      publicHost = subdomain .. "." .. domain
-    end
-
-    if not is_control_entrypoint(publicHost) then
-      local sslMode = string.lower(optional_string(row.sslMode))
-      local httpsCapable = sslMode ~= "" and sslMode ~= "off" and sslMode ~= "none"
-      table.insert(surfaces, {
-        id = "domain." .. publicHost,
-        kind = "domain",
-        publicHost = publicHost,
-        status = surface_status(row),
-        httpsCapable = httpsCapable,
-      })
-    end
-  end
-  if #surfaces == 0 then surfaces = cjson.empty_array end
-
-  ngx.say(cjson.encode({ success = true, surfaces = surfaces }))
-end
-
 local action = ngx.var.surface_resolution_action
 if action == "entrypoints" then
   return list_entrypoints()
-elseif action == "surfaces" then
-  return list_surfaces()
 else
   set_json()
   ngx.status = 404

@@ -184,7 +184,6 @@ export default defineConfig(({ command }) => {
       // to Vite's own SPA fallback (index.html, not JSON) whenever this dev
       // server was hit directly instead of through netget's real gateway.
       '/entrypoints':      BACKEND,
-      '/surfaces':         BACKEND,
       '/domains':          BACKEND,
       '/add-domain':       BACKEND,
       '/update-domain':    BACKEND,   // the panel's "Cambiar destino"

@@ -1384,21 +1384,12 @@ ${proxyHeaders}
 ${proxyHeaders}
     }
 
-    # Slice 2 — read-only network entrypoints / semantic surfaces report.
+    # Slice 2 — read-only network entrypoints report.
     # See src/types/SurfaceResolution.ts for the contract. No writes here;
     # /add-domain etc. below remain the only way to change what's registered.
     location = /entrypoints {
         if ($request_method = OPTIONS) { return 204; }
         set $surface_resolution_action entrypoints;
-        content_by_lua_file lua/handlers/surface_resolution.lua;
-        add_header 'Access-Control-Allow-Origin' $http_origin always;
-        add_header 'Access-Control-Allow-Methods' 'GET, OPTIONS' always;
-        add_header 'Access-Control-Allow-Headers' 'Content-Type' always;
-    }
-
-    location = /surfaces {
-        if ($request_method = OPTIONS) { return 204; }
-        set $surface_resolution_action surfaces;
         content_by_lua_file lua/handlers/surface_resolution.lua;
         add_header 'Access-Control-Allow-Origin' $http_origin always;
         add_header 'Access-Control-Allow-Methods' 'GET, OPTIONS' always;

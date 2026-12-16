@@ -33,7 +33,7 @@ export type DoorConnectionCheck =
 export const RESERVED_PREFIXES: readonly string[] = Object.freeze([
   '/api/v1', '/claims', '/me', '/.me', '/.mesh', '/.monads', '/.well-known',
   '/apps', '/monads', '/domains', '/gateway-identity', '/setup', '/admin-session', '/main-server-namespace',
-  '/openresty-status', '/openresty-restart', '/openresty-stop', '/frontend-mode', '/entrypoints', '/surfaces',
+  '/openresty-status', '/openresty-restart', '/openresty-stop', '/frontend-mode', '/entrypoints',
   '/add-domain', '/delete-domain', '/provision-cert', '/check-auth', '/explain', '/inspect', '/cleaker',
   '/ip-info', '/port-info', '/healthcheck', '/logs', '/resolve', '/__surface', '/__provider', '/__gateway',
   '/assets', '/health', '/status',

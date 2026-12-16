@@ -22,8 +22,6 @@ interface DomainConfig {
     SSLCertificatesPath?: string;
     SSLCertificateKeyPath?: string;
     SSLCertificateName?: string;
-    SSLCertificateSqlitePath?: string;
-    SSLCertificateKeySqlitePath?: string;
     target?: string;
     type?: string;
     projectPath?: string;
@@ -212,8 +210,8 @@ async function issueCertificateForDomain(domain: string, domainConfig: DomainCon
                 domain, 
                 domainConfig.subdomain || '',
                 'letsencrypt', 
-                domainConfig.SSLCertificateSqlitePath || '', 
-                domainConfig.SSLCertificateKeySqlitePath || '', 
+                domainConfig.SSLCertificatesPath, 
+                domainConfig.SSLCertificateKeyPath, 
                 domainConfig.target || '', 
                 domainConfig.type || '', 
                 domainConfig.projectPath || '',

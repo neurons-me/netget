@@ -192,7 +192,16 @@ Limits, checked against `.me` (`me/Typescript/src/evaluator.ts`, 2026-12-15):
    gets an exact `^~ /apps/<name>/` block that nginx prefers, so it shadows a tree app of the same name on the admin
    block; in dev frontend mode the vite asset regex takes `/apps/<name>/*.js` on the admin block. Public domains (VM) do
    not turn it on.
-6. The panel's view on the machine address -- next.
+6. **The panel's view** (built; endpoint tested in `tests/apps-users-route.test.ts`; the view checked in a browser with a
+   stand-in backend, not on the real gateway). `GET /apps-users` (public, like `/apps-tree`): the users the root's monad
+   lists to the root's own address (`readUsersFromMonad`, GET / with the root's Host), and for each one its own apps
+   (`describeUserApps`: entry, release, whether the release is on this machine, the path it answers at), the root's apps
+   it inherits, and what is not served and why. Users with nothing of their own are counted, not listed. The Dashboard
+   shows it under "Apps in the tree" as "Apps by user" (`UserApps.jsx`), each live app linking to
+   `<handle>.<root>/apps/<name>/` on the page's own scheme and port. Who wrote an app is its branch's owner: a write in
+   `<handle>.<root>` is signed by that user's key or an executor under its grant (monad write rules); per-write
+   attribution (`dev-env log`) is not shown here. On a two-label root (`rig.localhost`) the monad's directory lists
+   the root as a user of `localhost` (known resolver limit), so the list is only meaningful with a one-label root.
 
 ### Open
 

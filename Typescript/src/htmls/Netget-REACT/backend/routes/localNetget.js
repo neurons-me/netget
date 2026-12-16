@@ -23,7 +23,8 @@ import {
     sanitizeOwnerLabel,
 } from "../../../../kernel/domainStore.ts";
 import { readDomains, readDomain, monadTreeReader } from "../../../../runtime/domainRead.ts";
-import { readAppTree, describeApps, sitesDir } from "../../../../runtime/appTree.ts";
+import { readAppTree, describeApps, sitesDir, readUserApps, describeUserApps } from "../../../../runtime/appTree.ts";
+import { readUsersFromMonad } from "../../../../kernel/monadHttpClient.ts";
 import { decideAppRequest } from "../../../../runtime/appResolve.ts";
 import { getNetgetMonadOrigin, getGatewayRootNamespace } from "../../../../kernel/netgetMonadProcess.ts";
 import { resolveSurface } from "../../../../kernel/topologyResolver.ts";
@@ -777,6 +778,38 @@ router.get('/apps-tree', async (req, res) => {
     const domains = await readDomains().catch(() => []);
     const out = describeApps(view, sitesDir(getNetgetDataDir()), domains, { withFolders: await mayReadGatewayConfig(req) });
     res.json({ success: true, root, ...out });
+});
+
+// The users of this gateway's root and their apps (docs/AppsInTheTree.md, step 6): for each user the monad lists to the
+// root's address, its own apps (written in its own branch, so signed by its key or an executor under its grant), the
+// root's apps it inherits, and what is not served and why. Public, as the tree and the directory already are to the
+// root's address. Users with nothing of their own and nothing refused are counted, not listed.
+router.get('/apps-users', async (req, res) => {
+    let root, read, origin, handles, rootView;
+    try {
+        ({ root, read } = await monadTreeReader());
+        origin = await getNetgetMonadOrigin();
+        handles = await readUsersFromMonad(origin, root);
+        rootView = await readAppTree(root, read);
+    } catch (error) {
+        return res.status(502).json({ error: 'The gateway could not read its users or apps.', code: 'TREE_UNREADABLE', detail: error instanceof Error ? error.message : String(error) });
+    }
+    const sites = sitesDir(getNetgetDataDir());
+    const label = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
+    const users = [];
+    let withoutApps = 0;
+    for (const handle of handles) {
+        if (!label.test(handle)) continue;
+        try {
+            const row = describeUserApps(handle, await readUserApps(root, handle, read, rootView), sites);
+            if (row.own.length === 0 && row.notServed.length === 0) { withoutApps += 1; continue; }
+            users.push(row);
+        } catch (error) {
+            users.push({ handle, owner: `${handle}.${root}`, own: [], inherited: [], notServed: [], error: error instanceof Error ? error.message : String(error) });
+        }
+    }
+    const inheritable = rootView.served.filter((a) => a.source === 'root' && a.inherit === true).map((a) => a.name);
+    res.json({ success: true, root, users, withoutApps, inheritable });
 });
 
 // nginx asks here before it serves anything under /apps/<name> or /sites/<name> (docs/AppsInTheTree.md, step 5): Lua's

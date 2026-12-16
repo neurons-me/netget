@@ -220,6 +220,33 @@ export function releaseFolder(app: ReleaseOf, sites: string): string | null {
   return fs.existsSync(path.join(folder, 'index.html')) ? folder : null;
 }
 
+/** One user's row in the panel's "Apps by user" view: what the user has of its own, what it inherits, what is not served. */
+export interface UserAppsRow {
+  handle: string;
+  owner: string;
+  own: Array<{ name: string; entry: AppEntry; title?: string; release?: string; releaseOnThisMachine: boolean | null; path: string }>;
+  /** Root apps this user sees (inherit: true), not covered by an app of its own. */
+  inherited: string[];
+  notServed: UserAppNotServed[];
+}
+
+/** Pure: the row of one user, from readUserApps. `path` is where the app answers under the user's own host. */
+export function describeUserApps(handle: string, view: UserAppView, sites: string): UserAppsRow {
+  return {
+    handle,
+    owner: view.owner,
+    own: view.served.filter((a) => a.source === 'user').map((a) => ({
+      name: a.name, entry: a.entry,
+      ...(a.title ? { title: a.title } : {}),
+      ...(a.release ? { release: a.release } : {}),
+      releaseOnThisMachine: FILE_ENTRIES.includes(a.entry) ? releaseFolder(a, sites) !== null : null,
+      path: `/apps/${a.name}/`,
+    })),
+    inherited: view.served.filter((a) => a.source === 'inherited').map((a) => a.name),
+    notServed: view.notServed,
+  };
+}
+
 /** One row of the panel's Apps view: what the tree declares, plus this machine's facts about it. */
 export interface AppRow {
   name: string;

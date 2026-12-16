@@ -37,6 +37,8 @@ export const PUBLIC_ROUTES = new Set([
   'GET /cleaker/resolve',
   'GET /apps',
   'GET /apps-tree',
+  // the root's users and their apps (localNetget.js): what the tree and the root's directory already disclose.
+  'GET /apps-users',
   // nginx's question before it serves /apps/<name> (appResolve.ts): discloses what the tree already does.
   'GET /__netget/app-resolve',
   'GET /openresty-status',

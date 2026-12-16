@@ -9,6 +9,7 @@ import { useRegisterGuiNode } from "this.gui";
 import { HostSurface } from "this.gui/react";
 import { netgetMonadTransportOrigin } from "../session/resolveNetgetSeed.js";
 import TreeApps from "../components/TreeApps.jsx";
+import UserApps from "../components/UserApps.jsx";
 
 // GatewayDashboard's own internals (GatewayCard, MonadMesh) aren't
 // registered here — it ships from the separate netget.gui package, not
@@ -34,6 +35,8 @@ const Home = () => {
       />
       {/* What the tree declares (docs/AppsInTheTree.md), next to what is running. */}
       <TreeApps />
+      {/* The root's users and their apps: own, inherited, not served (docs/AppsInTheTree.md step 6). */}
+      <UserApps />
       {/* The machine this gateway runs on: its resources and activity, as its own monad reports them (not verified by
           the mesh). It belongs to the gateway, not to the monad's page. */}
       <Box sx={{ mt: 4 }} data-gui-node-id="Home.host" data-gui-component="HostSurface">

@@ -1252,6 +1252,18 @@ ${proxyHeaders}
 ${proxyHeaders}
     }
 
+    # The root's users and their apps (docs/AppsInTheTree.md step 6) -- same forward-only pattern.
+    location = /apps-users {
+        if ($request_method = OPTIONS) {
+            add_header 'Access-Control-Allow-Origin' $http_origin always;
+            add_header 'Access-Control-Allow-Methods' 'GET, OPTIONS' always;
+            add_header 'Access-Control-Allow-Headers' 'Content-Type, Authorization' always;
+            return 204;
+        }
+        proxy_pass ${gatewayUpstream}/apps-users;
+${proxyHeaders}
+    }
+
     # GatewaySetup's own claim flow (netgetSetupClient.ts ->
     # gatewaySetupSession.ts's real /setup/* routes on the Express backend,
     # backend/routes/setupSession.js) -- POST-only. Missing here entirely

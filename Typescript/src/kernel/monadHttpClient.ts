@@ -114,6 +114,26 @@ export async function writeToMonad<TValue = unknown>(
   };
 }
 
+/**
+ * The users of a root, as its monad lists them to the root's own address (GET / with that Host): their handles. What the
+ * monad discloses is its decision (docs/NamedSpaces.md: the directory is shown to the root's address and to a read by
+ * network address, never to another name). Throws when the monad does not answer; never an empty list for a failure.
+ */
+export async function readUsersFromMonad(transportOrigin: string, root: string): Promise<string[]> {
+  const ns = String(root || '').trim();
+  if (!ns) throw new MonadHttpError('root is required', 400);
+  const res = await fetch(new URL('/', transportOrigin).toString(), {
+    method: 'GET',
+    headers: { accept: 'application/json', 'x-forwarded-host': ns, host: ns, ...internalHeadersFor(transportOrigin) },
+    redirect: 'error',
+  });
+  let payload: any;
+  try { payload = await res.json(); } catch { throw new MonadHttpError('Monad returned a non-JSON response', res.status); }
+  if (!res.ok || payload?.ok === false) throw new MonadHttpError(String(payload?.error || `Read failed (${res.status})`), res.status);
+  const users = Array.isArray(payload?.users) ? payload.users : [];
+  return [...new Set(users.map((u: any) => String(u?.username ?? '').trim().toLowerCase()).filter(Boolean))].sort() as string[];
+}
+
 export async function readFromMonad<TValue = unknown>(
   transportOrigin: string,
   semanticNamespace: string,

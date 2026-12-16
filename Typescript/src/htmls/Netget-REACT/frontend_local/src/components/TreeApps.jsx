@@ -4,15 +4,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Alert, Box, Chip, Stack, Table, TableBody, TableCell, TableHead, TableRow, Typography } from '@mui/material';
 import { useRegisterGuiNode } from 'this.gui';
-import { appState } from './treeAppsState.js';
-
-const REASONS = {
-  NOT_DECLARED: 'the root approved it, but its owner has not declared it',
-  CONFIG_CHANGED: 'its owner changed the entry kind after the root approved it',
-  INVALID_RECORD: 'the record is not valid',
-  ROOT_DECLARES_IT: 'the root has its own app of this name',
-  REMOVED: 'removed',
-};
+import { appState, NOT_SERVED_REASONS as REASONS } from './treeAppsState.js';
 
 export default function TreeApps({ endpoint = '/apps-tree', pollMs = 10000 }) {
   useRegisterGuiNode('Home.treeApps', 'TreeApps');

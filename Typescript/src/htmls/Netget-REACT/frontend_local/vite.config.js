@@ -10,7 +10,6 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 // Resolve netget.gui source directly — no need to build the lib package for dev.
 // Subpath aliases MUST come before the root alias (Vite does prefix matching).
-const NETGET_GUI = path.resolve(__dirname, '../../../../gui/src');
 
 // This app's own copy of an @emotion package, else the one hoisted to
 // netget/Typescript's node_modules.
@@ -88,10 +87,6 @@ export default defineConfig(({ command }) => {
       ...(guiSource ? guiSource.aliases : []),
       // The kit's browser half (favicon-theme.mjs: the tab icon follows the theme), from the same place as the plugin.
       { find: /^this\.gui-pwa\//, replacement: `${GUI_PWA_DIR}/` },
-      { find: 'netget.gui/compounds', replacement: path.join(NETGET_GUI, 'compounds/index.ts') },
-      { find: 'netget.gui/molecules', replacement: path.join(NETGET_GUI, 'molecules/index.ts') },
-      { find: 'netget.gui/atoms',     replacement: path.join(NETGET_GUI, 'atoms/index.ts') },
-      { find: 'netget.gui',           replacement: path.join(NETGET_GUI, 'index.ts') },
       // `dedupe` alone does NOT converge these on Vite's dev server: this.gui
       // is a symlinked package resolving @mui/material and friends through
       // the pnpm monorepo's own store, while this app has its own plain

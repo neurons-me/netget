@@ -1,0 +1,23 @@
+app-algebra: ok  seed 20261215, 2000 worlds, 80000 decisions (fallback 67192, file 2951, refused 8274, redirect 1583), 2853 ms
+  checks      time  law
+    6000      39.5 ms  L1 V_h = U_h ∪ I_r|(N∖C_h)  (implementation = model)
+    2000       4.5 ms  L1 V_∅ = valid(T_r)  (the root host sees only the root's own)
+    6000       1.9 ms  L2 n ∈ C_h ⇒ V_h(n) ≠ inherited  (the user wins)
+    6000       6.3 ms  L3 COVERED_BY_USER = dom I_r ∩ C_h
+    6000       8.9 ms  L4 n ∉ dom I_r ∧ n ∉ dom U_h ⇒ n ∉ dom V_h  (no leak)
+    2000      74.8 ms  L5 T_h = ∅ or all null ⇒ V_h = I_r  (null is the identity)
+    2000      84.7 ms  L6 V_h independent of T_k (k ≠ h), V_∅ independent of every T_h
+    2000      40.9 ms  L7 T_h changed at n ⇒ V_h changes only at n  (locality)
+    2000      94.3 ms  L8 a user's inherit flag changes nothing  (no transitive inheritance)
+    2000      10.6 ms  L8b ∀ a ∈ U_h: a.inherit is absent
+    2000     116.9 ms  L9 key order does not matter  (determinism)
+    2000      94.1 ms  L10 process app ∈ U_h ⇔ Ap(n) = (h.r, hash T_h(n))
+   80000      14.9 ms  D1 δ is total: exactly one of file | redirect | refused | fallback | unavailable
+   80000     643.4 ms  D2 δ(h:p) = δ(h), δ(H.) = δ(h)  (the port is transport; case and the trailing dot do not matter)
+   80000      16.3 ms  D3 m ∉ {GET, HEAD} ⇒ fallback
+   11123       3.2 ms  D7 fallback (GET, an app path) ⇒ n ∉ dom V or V(n) is a process  (nothing the view serves falls through)
+   80000     282.4 ms  D9 the tree unreadable ⇒ every app path of the root is unavailable, never fallback or a file
+    2951     192.6 ms  D4 file ⇒ inside the release of V(n), never outside sites  (containment)
+    4534       3.4 ms  D5 file | redirect ⇒ n ∈ dom V  (only what the view holds is served)
+    1583     183.5 ms  D6 redirect ℓ = path + / + query, and δ(ℓ) answers the same app  (one step to the fixpoint)
+    1104       1.0 ms  D8 RELEASE_NOT_ON_THIS_MACHINE ⇒ n ∈ dom V and its release is not on disk

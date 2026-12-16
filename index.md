@@ -15,6 +15,8 @@ image_alt: netget
 </div>
 
 <div class="me-demo-cards" markdown="0">
+<a class="card" href="./docs/apps-in-the-tree.html"><span class="card-title">Apps in the tree</span><span class="card-desc">Try root/user wiki selection. Local implementation; browser isolation still proposed.</span><code class="card-code">ana.localhost/apps/wiki/</code></a>
+<a class="card" href="./docs/app-model-verification.html"><span class="card-title">Universes, laws &amp; tests</span><span class="card-desc">Explore sample worlds, the captured 80,000 decisions, and what the tests do not prove.</span><code class="card-code">2,000 worlds × 40 decisions</code></a>
 <a class="card" href="./docs/installing-netget.html"><span class="card-title">⚡ Installing NetGet</span><span class="card-desc">Install the CLI, set up OpenResty, and get local.netget running.</span><code class="card-code">npm i -g netget</code></a>
 <a class="card" href="./docs/local-netget.html"><span class="card-title">🖥️ local.netget</span><span class="card-desc">Operator surface — routing, monad mesh, logs, gateway control.</span><code class="card-code">http://local.netget</code></a>
 <a class="card" href="./docs/Structure.html"><span class="card-title">🗺️ Domain Routing</span><span class="card-desc">OpenResty, domain-map, and SSL provisioning.</span><code class="card-code">domain-map.json</code></a>

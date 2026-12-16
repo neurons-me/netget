@@ -236,49 +236,14 @@
         }
       })();
 
-      async function getDomainTarget(domain) {
-        try {
-          // Determine the endpoint based on protocol
-          const isHttps = window.location.protocol === 'https:';
-          const endpoint = isHttps ? '/domain-target' : `/domains/${domain}/target`;
-          
-          const response = await fetch(endpoint);
-          if (response.ok) {
-            const data = await response.json();
-            if (data.target) {
-              return data.target;
-            } else {
-              return null;
-            }
-          } else {
-            throw new Error("Failed to retrieve domain target");
-          }
-        } catch (error) {
-          console.error("Error obtaining domain target:", error);
-          return null;
-        }
-      }
-
-      // Initialize and fetch domain target on page load
-      (async function() {
-        const domain = window.location.hostname;
-        const target = await getDomainTarget(domain);
-        
+      // The page used to ask /domain-target (a sqlite store, removed 2026-12-16) for this host's target; that store had
+      // been empty since domains moved to the tree, so the answer was always "not found". It says so directly now.
+      (function() {
         const cardStatus = document.querySelector('.card-status');
         const cardText = document.querySelector('.card-text');
-        
-        if (target) {
-          cardStatus.textContent = '✓ Found';
-          cardStatus.classList.remove('status-failed');
-          cardStatus.classList.add('status-success');
-          cardText.textContent = `Redirecting to: ${target}`;
-          // Optional: Auto-redirect after 3 seconds
-          // setTimeout(() => { window.location.href = target; }, 3000);
-        } else {
-          cardStatus.textContent = '✗ Failed';
-          cardStatus.classList.add('status-failed');
-          cardText.textContent = 'Domain target could not be found. Your request could not be completed.';
-        }
+        cardStatus.textContent = '✗ Failed';
+        cardStatus.classList.add('status-failed');
+        cardText.textContent = 'Domain target could not be found. Your request could not be completed.';
       })();
     </script>
   </body>

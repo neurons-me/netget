@@ -32,7 +32,6 @@ export function buildNginxConfigContent(layout: OpenRestyLayout = detectOpenRest
                     return ngx.redirect(rt .. ngx.var.request_uri, ngx.HTTP_MOVED_TEMPORARILY)`;
     const sslCertPath = MKCERT_CERT_PATH;
     const sslKeyPath  = MKCERT_KEY_PATH;
-    const sqliteDatabasePath = path.join(xConfig, 'domains.db');
     const domainMapPath      = path.join(xConfig, 'runtime', 'domain-map.json');
     const domainMapVersionPath = path.join(xConfig, 'runtime', 'domain-map.version');
     const appRegistryPath = path.join(xConfig, 'runtime', 'apps.json');
@@ -533,60 +532,6 @@ ${doorDeny}
             if not ok then return ngx.exit(ngx.ERROR) end
         }
 
-        location /domain-target {
-            default_type application/json;
-            content_by_lua_block {
-                local sqlite = require "lsqlite3"
-                local cjson = require "cjson"
-
-                local domain = ngx.var.arg_domain or ngx.var.host
-                if domain then
-                    domain = domain:match("([^:]+)")
-                end
-
-                if not domain then
-                    ngx.status = ngx.HTTP_BAD_REQUEST
-                    ngx.say(cjson.encode({ success = false, error = "Domain not specified" }))
-                    return
-                end
-
-                local db, err = sqlite.open("${sqliteDatabasePath}")
-                if not db then
-                    ngx.status = ngx.HTTP_INTERNAL_SERVER_ERROR
-                    ngx.say(cjson.encode({ success = false, error = "Failed to open SQLite database" }))
-                    return
-                end
-
-                local stmt, err = db:prepare("SELECT target FROM domains WHERE domain = ?")
-                if not stmt then
-                    ngx.status = ngx.HTTP_INTERNAL_SERVER_ERROR
-                    ngx.say(cjson.encode({ success = false, error = "Failed to prepare SQL statement" }))
-                    db:close()
-                    return
-                end
-
-                local res, err = stmt:bind_values(domain)
-                if not res then
-                    ngx.status = ngx.HTTP_INTERNAL_SERVER_ERROR
-                    ngx.say(cjson.encode({ success = false, error = "Failed to bind values to SQL statement" }))
-                    stmt:finalize()
-                    db:close()
-                    return
-                end
-
-                res = stmt:step()
-                if res == sqlite.ROW then
-                    local target = stmt:get_value(0)
-                    stmt:finalize()
-                    db:close()
-                    ngx.say(cjson.encode({ success = true, target = target }))
-                else
-                    stmt:finalize()
-                    db:close()
-                    ngx.say(cjson.encode({ success = false, target = ngx.null, message = "Domain target not found" }))
-                end
-            }
-        }
 
         location / {
             content_by_lua_block {

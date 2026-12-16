@@ -28,7 +28,6 @@ interface XConfig {
     useSudo?: boolean;
     sslSelfSignedCertPath?: string;
     sslSelfSignedKeyPath?: string;
-    sqliteDatabasePath?: string;
     xMainOutPutPort?: number;
     mainServerFrontendMode?: 'dev' | 'package-dist' | 'local-dist';
     mainServerFrontendDevUrl?: string;
@@ -81,7 +80,6 @@ async function loadOrCreateXConfig(): Promise<XConfig> {
                 htmlPath: "",
                 sslSelfSignedCertPath: "",
                 sslSelfSignedKeyPath: "",
-                sqliteDatabasePath: "",
                 mainServerFrontendMode: "package-dist",
                 mainServerFrontendDevUrl: "http://127.0.0.1:5173",
                 mainServerFrontendStaticRoot: "",
@@ -127,7 +125,6 @@ async function saveXConfig(updates: ConfigUpdates): Promise<void> {
             htmlPath: "",
             sslSelfSignedCertPath: "",
             sslSelfSignedKeyPath: "",
-            sqliteDatabasePath: "",
             xMainOutPutPort: undefined,
             mainServerFrontendMode: "package-dist",
             mainServerFrontendDevUrl: "http://127.0.0.1:5173",

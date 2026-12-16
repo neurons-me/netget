@@ -159,7 +159,6 @@ function printConfigSummary(dataDir: string): void {
 
     if (xConfig) {
         console.log(`  mainServerName: ${xConfig.mainServerName || chalk.gray('not set')}`);
-        console.log(`  sqliteDatabasePath: ${xConfig.sqliteDatabasePath || chalk.gray('not set')}`);
         console.log(`  xMainOutPutPort: ${xConfig.xMainOutPutPort || chalk.gray('not set')}`);
     }
 }

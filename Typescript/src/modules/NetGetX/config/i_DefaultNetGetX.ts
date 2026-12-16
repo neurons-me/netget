@@ -16,7 +16,6 @@ import verifyOpenRestyInstallation from '../OpenResty/verifyOpenRestyInstallatio
 import openRestyInstallationOptions from '../OpenResty/openRestyInstallationOptions.cli.ts';
 import { ensureNginxConfigFile, setNginxConfigFile } from '../OpenResty/setNginxConfigFile.ts';
 import { detectOpenRestyLayout } from '../OpenResty/platformDetect.ts';
-import { getNetgetDataDir } from '../../../utils/netgetPaths.js';
 import { getPackageMainServerUiDistDir } from '../OpenResty/mainServerFrontend.ts';
 
 
@@ -38,23 +37,6 @@ async function i_DefaultNetGetX(): Promise<XStateData | XConfig | {}> {
             console.log(chalk.blue(`Setting OS name to: ${osName}`));
             await saveXConfig({ osName: osName });
             xConfig = await loadOrCreateXConfig();
-        }
-
-        // Set sqliteDatabasePath and getPath based on OS if not set or incorrect
-        const homeDir = os.homedir();
-        if (osName === 'linux') {
-            const getPath: string = getNetgetDataDir();
-            const sqliteDatabasePath: string = `${getPath}/domains.db`;
-
-            await saveXConfig({sqliteDatabasePath: sqliteDatabasePath});
-            xConfig = await loadOrCreateXConfig(); // Reload to ensure all config updates are reflected
-
-        } else if (osName === 'darwin') {
-            const getPath: string = getNetgetDataDir();
-            const sqliteDatabasePath: string = `${getPath}/domains.db`;
-
-            await saveXConfig({sqliteDatabasePath: sqliteDatabasePath});
-            xConfig = await loadOrCreateXConfig(); // Reload to ensure all config updates are reflected
         }
 
         const entry: string = '127.0.0.1 local.netget';

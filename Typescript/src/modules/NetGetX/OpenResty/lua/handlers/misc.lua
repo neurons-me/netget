@@ -10,7 +10,6 @@ local function getNetgetDataDir()
 end
 
 local netgetDir = getNetgetDataDir()
-local sqliteDatabasePath = netgetDir .. "/domains.db"
 
 local function set_json()
   ngx.header["Content-Type"] = "application/json; charset=utf-8"

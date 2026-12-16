@@ -1,5 +1,10 @@
 # One entry for every door, one document, permissions declared on the parts
 
+> **2026-12-15 — the panel is gone.** `NETGET_DOCUMENT`, `offerGatewayDocument`, `DoorRouter` and the panel's pages
+> (Dashboard, Domains, Logs, Machine, Monad, Apps, Terms, Privacy) were removed from `frontend_local`. Every door, `127.0.0.1`
+> included, now mounts `<Cleaker>` in namespace mode with nothing over it (the bare QR.me landing); `/netget` on a
+> namespace's origin stays a pointer to the machine's own door. What follows describes the earlier design.
+
 The front end used to be two apps chosen by the hostname (`session/providerBoot.js` `frontendRole`): a namespace's own hosts
 (cleaker.me, www, a handle) got a bare `Namespace` landing, every other host (netget.site, localhost) got the `<Cleaker>` shell with
 netget's document. Same bundle, different sidebar: Monad existed on localhost and not on cleaker.me. A first fix mounted one shell but

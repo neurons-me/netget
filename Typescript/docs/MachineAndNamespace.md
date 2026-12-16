@@ -1,5 +1,10 @@
 # The machine and the namespace — `127.0.0.1` and `localhost`
 
+> **2026-12-15 — the panel is gone.** `NETGET_DOCUMENT`, `offerGatewayDocument`, `DoorRouter` and the panel's pages
+> (Dashboard, Domains, Logs, Machine, Monad, Apps, Terms, Privacy) were removed from `frontend_local`. Every door, `127.0.0.1`
+> included, now mounts `<Cleaker>` in namespace mode with nothing over it (the bare QR.me landing); `/netget` on a
+> namespace's origin stays a pointer to the machine's own door. What follows describes the earlier design.
+
 Status: 2026-12-13, design. The guarantees below were checked against the code on that date (paths cited);
 the entry split (§3) is not built.
 

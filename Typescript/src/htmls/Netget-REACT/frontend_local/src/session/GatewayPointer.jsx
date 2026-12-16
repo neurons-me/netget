@@ -1,4 +1,4 @@
-// The /netget pointer on a namespace's origin (localhost, cleaker.me, a handle): the panel is not drawn here, it lives on the
+// The /netget pointer on a namespace's origin (localhost, cleaker.me, a handle): the gateway is not drawn here, it lives on the
 // machine's own origin (127.0.0.1 on this Mac, the declared main server name on a VM). This page says so and leads there.
 // It is a new navigation to another origin: an admin signs in there (the agent will carry that step later). GRO-50.
 import { useEffect, useState } from 'react';
@@ -34,14 +34,14 @@ export default function GatewayPointer({ namespace, declared }) {
         <Typography variant="overline" sx={{ opacity: 0.7 }}>{namespace}/netget</Typography>
         <Typography variant="h5" sx={{ mt: 1, mb: 2 }}>The gateway of this namespace is on its machine</Typography>
         <Typography variant="body2" sx={{ mb: 3, opacity: 0.8 }}>
-          /netget points at the machine&apos;s panel. It is not drawn on this address: the panel keeps its own origin, apart
-          from the one where you sign in.
+          /netget points at the machine&apos;s own door. Its gateway is not drawn on this address: it keeps its own
+          origin, apart from the one where you sign in.
         </Typography>
         {href ? (
-          <Button variant="contained" href={href} data-netget-pointer-target={href}>Open the panel at {href.replace(/^https?:\/\//, '').replace(/\/$/, '')}</Button>
+          <Button variant="contained" href={href} data-netget-pointer-target={href}>Open the gateway at {href.replace(/^https?:\/\//, '').replace(/\/$/, '')}</Button>
         ) : (
           <Typography variant="body2" sx={{ opacity: 0.7 }}>
-            {said === undefined ? '…' : "The panel is reached from the machine itself."}
+            {said === undefined ? '…' : "The gateway is reached from the machine itself."}
           </Typography>
         )}
       </Box>

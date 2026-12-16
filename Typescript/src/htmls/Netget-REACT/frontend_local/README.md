@@ -1,34 +1,29 @@
-# Local Dev Admin
+# netget's front (local.netget)
 
-netget's full-navigation admin app — routing table CRUD, gateway dashboard, log viewer. See
-`../../../../docs/Architecture.md#frontends` for how this relates to the other netget frontend
-(`gui/app.tsx`, the "Main Server UI" that's actually live at `local.netget` by default) and how the switch
-between them works.
+The page every netget door serves: the this.gui shell (`<Cleaker>`, [`src/App.jsx`](src/App.jsx)) in **namespace mode**,
+with nothing over it. The first encounter is the namespace's bare landing — the same as Storybook
+"Getting Started/Namespace → 1 · Namespace only": the QR.me alone. Pressing it opens the Username; the gear opens
+QR.Position and .themes. Which namespace the page is, and where it is reached, is resolved by
+[`session/entryContext.js`](src/session/entryContext.js) (`resolveEntry`) from what the monad (boot) or the gateway
+(`/main-server-namespace`) declares.
+
+On `127.0.0.1` (root mode, [docs/MachineAndNamespace.md](../../../../docs/MachineAndNamespace.md)) the page **is** the
+gateway's own namespace: no app brand, no rail policy, the namespace's root.
+
+The old panel (Dashboard, Domains, Logs, Machine, Monad, Apps, Terms, Privacy, the WelcomeNetget landing) is **gone
+for now**. What netget offers next hangs from the person's tree once they connect their .me; the pieces it will need
+stay and are tested: `session/gatewayCapabilities.js` (`gateway:admin`, `gateway:logs`), `utils/gateways.js`,
+`utils/gatewayFetch.js`, `utils/gatewayProbe.js`, `utils/domainWrites.js`, `utils/identityStanding.js`.
 
 ## Routes
 
 | Path | Renders | Notes |
 |---|---|---|
-| `/` | `WelcomeNetget` | Standalone landing page, no `Layout`/`LeftBar` |
-| `/home` | `GatewayDashboard` (from `netget.gui/compounds`) | Polls `/gateway-identity`, `/apps` |
-| `/domains` | `Domains` | CRUD over the domain→target routing table (`/domains`, `/add-domain`, `/delete-domain`, `/provision-cert` — legacy session auth, see [DomainStoreSplitBrain.md](../../../../docs/DomainStoreSplitBrain.md)); also **Unlock .me Proof** → `POST /domains/metadata`, the one real signed-capability write, see [GatewayCapabilityModel.md](../../../../docs/GatewayCapabilityModel.md) |
-| `/logs` | `Logs` | Nginx log viewer; optional client-side auto-refresh |
-| `/terms-and-conditions`, `/privacy-policy` | static content pages | |
-
-`/home`, `/domains`, `/logs` are wrapped in `this.gui`'s `SpecBoundary` so they register into the Semantic
-Inspector graph (visible via the Dev Tools bubble in the `LeftBar` footer) — each shows up as one
-provenance-tagged node. Their internal content stays plain React/REST (`fetch`, polling) — this is
-instrumentation parity (the Inspector can say "this page came from here"), not the live-binding
-semantic parity `this.gui`'s CLI template gets from `.me`.
-
-**Exception**: `/domains`'s **Unlock .me Proof** control does have real `.me`/Cleaker binding — not
-a declarative read/write binding like the CLI template, but an imperative one: it derives a
-`.me` identity from a username+secret (`ME_RESEED` + `cleaker(me, hostname)`, via
-`this.gui/cleaker`'s `deriveCleakerNode`/`signedRequest`), held in page-local React state only,
-never persisted, cleared on reload. That signed identity is what lets this page produce a real
-`X-Me-Proof` for `POST /domains/metadata`. See
-[GatewayCapabilityModel.md](../../../../docs/GatewayCapabilityModel.md) for what that endpoint
-proves.
+| `/` | `<Cleaker>`: the namespace's bare landing (the QR alone) | every door |
+| any GUI route (`/.me`, `/users`, `/GUI`, …) | `<Cleaker>`: the GUI document's own pages | |
+| `/netget` (and below) on a namespace's origin (localhost, cleaker.me, a handle) | `GatewayPointer` | leads to the machine's own door (`127.0.0.1` on a Mac, the declared main server on a VM); GRO-50 |
+| `/netget` on `127.0.0.1` / the main server's door | moved to `/` | an old link |
+| any path on `local.host` | `HostSurface` | this machine's own dashboard, a different surface |
 
 ## Dev server
 
@@ -48,7 +43,7 @@ itself — the mode has to be switched too; otherwise nginx keeps serving whiche
 | Work | Where | Command |
 |---|---|---|
 | GUI on its own (components, themes, pages, its shell) | GUI's repo | Storybook and GUI's demo |
-| **This app** (its pages, Domains, Logs) | here | **`npm run dev`**: `this.gui` as a package, as any app consumes it |
+| **This app** (its entry, the pointer) | here | **`npm run dev`**: `this.gui` as a package, as any app consumes it |
 | GUI inside this app (seeing a GUI change with the whole stack) | here | `npm run dev:gui-source` (optional) |
 
 - **`npm run dev` and `npm run build` use `this.gui`'s package, i.e. GUI's built `dist/`.** This app is an app: it does
@@ -76,19 +71,11 @@ aborted by the browser, so nothing reaches a real service. Through two doors of 
 - client-side navigation and Back;
 - in source mode, that a GUI source edit reaches the open page.
 
-Then it runs each mode again against **the test backend** ([`scripts/testBackend.mjs`](scripts/testBackend.mjs)), a
-stand-in for netget's backend and its monad with controlled answers: who `/check-auth` recognizes is a scenario (no
-session, owner with logs-read, admin without it, signed in but neither), signatures are not checked, and a write is
-answered, recorded and never applied (the check asserts there was none). Through the real sign-in and the real
-capability resolvers it checks that Domains and Logs are offered exactly to whom they should be, that their pages show
-the backend's data, navigation and Back across them, Sign out, and a reload. It does not prove what a real backend
-authorizes: that is the backend's own tests.
-
 **React Router:** one version for this app and GUI, the major GUI declares (`react-router-dom` 7; `netget.gui`
 declares the same). The check asserts it.
 
 **A production build:** `npm run check:gui-source -- --build <dir>` serves a build (`vite preview`, the API proxied to
-the dead port and then to the test backend) and runs the same checks on it, plus: the copy of each shared package
+the dead port) and runs the same checks on it, plus: the copy of each shared package
 **in the bundle**, read from its sourcemaps, and that its GUI pages are today's GUI. Build it with `--sourcemap`, into a
 directory of its own, never the one nginx serves (`build.outDir` is that one), e.g.:
 
@@ -112,14 +99,8 @@ It needs Playwright with Chromium, taken from `packages/GUI/Typescript`. For a n
 gaps below.
 
 `KNOWN` is narrow: in dist mode, only the absence of a GUI page (`/GUI` and its pages) that GUI's committed `dist/`
-predates; in any mode, only `/users` and `/monad` offered disabled because they need a monad. A page error, a broken
-route, any other missing link or a duplicated package fails in every mode.
-
-**Known gaps:**
-- **`/domains` and `/logs` loaded directly on the dev server with no backend** go to the API proxy (the same paths).
-  With the test backend they are covered: it answers a page load with the app, as nginx does.
-- **A page load signs out:** the session is not kept across a reload today, so a bookmarked `/logs` comes up signed out.
-  The check asserts that it does so cleanly, not that it should.
+predates; in any mode, only `/users` offered disabled because it needs a monad. A page error, a broken route, any other
+missing link or a duplicated package fails in every mode.
 
 ## Static (production-shaped) closure
 

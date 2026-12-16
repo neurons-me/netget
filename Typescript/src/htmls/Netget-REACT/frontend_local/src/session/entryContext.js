@@ -1,31 +1,27 @@
 // What ONE entry composes, from the context that was resolved. Pure: no React, no window, no network.
 //
-// The page used to pick between two apps by the hostname (providerBoot.js frontendRole: a namespace's own hosts got the bare
-// Namespace landing, every other host got the Cleaker shell with netget's document). Now every door mounts the SAME entry
-// (`<Cleaker>`). What it renders depends on where you are in the tree:
-//
-//   * the root (a namespace's own door) is the namespace itself: the same shell as Storybook example 1, with only
-//     the GUI document. The address contributes which namespace and where it is reached (resolveEntry).
-//   * a gateway door (netget.site, localhost, …) is netget's app: the same `<Cleaker>` with NETGET_DOCUMENT and
-//     its pages on top of the GUI document, and how that door presents itself (rail icons left out, the node its
-//     position label points at). The panel itself is drawn only on the machine's own origin (root mode, or the declared
-//     main server's door): on a namespace's origin (localhost, cleaker.me, a handle) /netget is a POINTER that leads there
-//     (offerGatewayDocument.js servesPanel / atPanelPointer / machinePanelAddress; GRO-50).
-//
-// What netget OFFERS on a gateway door is declared once, in NETGET_DOCUMENT. What a person can USE is decided by the
-// shell from the SELECTED link and the permissions it grants: Domains and Logs declare `requires: { capability }`
-// (gateway:admin, gateway:logs), resolved for the selected gateway with the session through the selected link
-// (session/gatewayCapabilities.js). The gateway still authorizes every request.
+// Every door mounts the SAME entry: the this.gui shell (`<Cleaker>`) in namespace mode, with no app document over it.
+// The first encounter is the namespace's own landing (Storybook "Getting Started/Namespace -> 1 · Namespace only"): the
+// QR.me alone. The address contributes which namespace this page links to and where it is reached (resolveEntry):
 //
 //   namespace  a namespace's own door (cleaker.me, www, a handle): the monad handed this page its namespace.
-//   gateway    any other door (netget.site, localhost, whatever nginx serves statically).
+//   gateway    any other door: the machine's own address (127.0.0.1, root mode: the page IS the gateway's namespace),
+//              the declared main server (netget.site), localhost, whatever nginx serves statically.
 //   host       local.host: this machine's own dashboard, a different surface that is not a composition of this app.
+//
+// The panel (NETGET_DOCUMENT: Dashboard, Domains, Logs, …) is gone for now. What netget offers next hangs from the
+// person's tree once they connect their .me; the capability resolvers it will need stay in gatewayCapabilities.js.
+// On a namespace's origin (localhost, cleaker.me, a handle) /netget is still a POINTER to the machine's own door
+// (offerGatewayDocument.js atPanelPointer / machinePanelAddress; GRO-50).
 import { frontendRole, rootNamespaceOf, mainServerDoor, isMachineHost } from './providerBoot.js';
-import { GATEWAY_ADMIN, GATEWAY_LOGS } from './gatewayCapabilities.js';
 
 export const ENTRY_KINDS = Object.freeze(['namespace', 'gateway', 'host']);
 
 const lower = (value) => String(value || '').trim().toLowerCase();
+
+/** The namespace the machine's own door (127.0.0.1) shows when the gateway declares none: a default, never the signer by
+ * itself -- the person may edit the QR.me address, and whichever namespace is set signs (session/gatewayConnect.js). */
+export const DEFAULT_MACHINE_NAMESPACE = 'localhost';
 
 /**
  * @param {{ host: string, boot: object|null, declared: object|null, pathname: string }} input
@@ -50,23 +46,23 @@ export function resolveEntry({ host, boot, declared, pathname }) {
       brand: null,
     };
   }
-  // Root mode (docs/MachineAndNamespace.md): the machine's own address enters netget's app, like the main server's door
-  // ("/" is /netget), in the namespace this machine declares it answers as (else none: the address only). The document is
-  // offered without the owner check -- reaching loopback is the access; each part keeps its own `requires`, and the
-  // gateway still authorizes every request it receives.
+  // Root mode (docs/MachineAndNamespace.md): the machine's own address. The page IS the gateway's own namespace -- the one
+  // this machine declares it answers as, else `localhost` (netget's default for this door; editable on the QR.me) -- and
+  // shows its bare landing (the QR alone), with no app brand and no rail policy over it. An old /netget link is "/".
   if (isMachineHost(host)) {
     const declaredNamespace = lower(declared && declared.namespace);
     const p = String(pathname || '').replace(/\/+$/, '');
     return {
       kind: 'gateway',
       rootMode: true,
-      namespace: declaredNamespace || lower(host),
-      namespaceSource: declaredNamespace ? 'declared' : 'address',
+      namespace: declaredNamespace || DEFAULT_MACHINE_NAMESPACE,
+      // The default is netget's own rule for this door, so the shell takes it as the namespace (with 'address' it would
+      // fall back to the IP literal and then to its built-in root). The person may still edit it on the QR.me.
+      namespaceSource: 'declared',
       isMainServerDoor: false,
       canonicalPath: p === '/netget' ? '/' : null,
-      semanticPath: '/netget',
-      hideBarItems: ['users', 'blockchain', 'url', 'dashboard'],
-      brand: 'netget',
+      semanticPath: '/',
+      brand: null,
     };
   }
   const door = mainServerDoor({ host, declared, pathname });
@@ -79,11 +75,11 @@ export function resolveEntry({ host, boot, declared, pathname }) {
     // Where the position label points inside the namespace. Only what a door DECLARES counts: the main server's door is
     // the namespace's `netget` node; everywhere else the label is the namespace's root.
     semanticPath: door.isMainServerDoor ? '/netget' : '/',
-    // Dashboard and URL are not in the rail for now. The main server's own door is netget's app, not the namespace, so its
-    // directory views (Users, Blockchain) are not this app's navigation either. Icons only: the pages and routes remain.
+    // Dashboard and URL are not in the rail for now. The main server's own door enters at the namespace's netget node, so
+    // its directory views (Users, Blockchain) are left out of the rail there too. Icons only: the pages and routes remain.
     hideBarItems: door.isMainServerDoor ? ['users', 'blockchain', 'url', 'dashboard'] : ['url', 'dashboard'],
-    // Any other door is netget's app (case 2): the app's brand, apart from the person's QR.
-    brand: 'netget',
+    // No app is drawn over the namespace any more (the panel is gone), so no app brand either.
+    brand: null,
   };
 }
 
@@ -91,44 +87,3 @@ export function resolveEntry({ host, boot, declared, pathname }) {
 export function needsDeclaration({ host, boot }) {
   return frontendRole({ host, boot }) === 'gateway';
 }
-
-// ── the document ───────────────────────────────────────────────────────────────────────────────────────────────────
-// Same routes the standalone shell served, so links and bookmarks hold. `needs`: the layer behind this door the page cannot work without;
-// when it is off the shell shows the layers panel in its place and dims the sidebar link. `requires`: what the selected link must grant
-// before the part is offered (the same declaration on the link and on the page behind its route).
-const ADMIN = { capability: GATEWAY_ADMIN };
-const LOGS = { capability: GATEWAY_LOGS };
-
-const LEFT = {
-  dashboard: { label: 'Dashboard', to: '/home', icon: 'dashboard', placement: 'end' },
-  domains: { label: 'Domains', to: '/domains', icon: 'language', requires: ADMIN, placement: 'end' },
-  logs: { label: 'Logs', to: '/logs', icon: 'article', requires: LOGS, placement: 'end' },
-  machine: { label: 'Machine', to: '/machine', icon: 'memory', placement: 'end' },
-  // No Monad item: the GUI's left bar dropped the monad orb (GUI a13ef0da). The /monad page stays, reached by its route.
-};
-
-const CONTENT = {
-  dashboard: { label: 'Dashboard', component: 'NetgetDashboard', route: '/home', needs: 'backend', note: 'Gateway status (REST: /gateway-identity, /apps).' },
-  domains: { label: 'Domains', component: 'NetgetDomains', route: '/domains', needs: 'both', requires: ADMIN, note: 'Domain routing CRUD (REST, stored through the monad).' },
-  logs: { label: 'Logs', component: 'NetgetLogs', route: '/logs', needs: 'backend', requires: LOGS, note: 'Nginx log viewer (REST).' },
-  machine: { label: 'Machine', component: 'NetgetMachine', route: '/machine', needs: 'monad', note: "This machine: CPU, memory, storage and live requests, as its own monad reports them (self-reported)." },
-  monad: { label: 'Monad', component: 'NetgetMonad', route: '/monad', needs: 'monad', note: "This netget's own monad: the surface it reports." },
-  // The server answers /apps with this page to a browser and with the registry (JSON) to a program.
-  apps: { label: 'Apps', component: 'NetgetDashboard', route: '/apps', needs: 'backend', note: 'The apps registered on this host (same view as the dashboard).' },
-  terms: { label: 'Terms', component: 'NetgetTerms', route: '/terms-and-conditions' },
-  privacy: { label: 'Privacy', component: 'NetgetPrivacy', route: '/privacy-policy' },
-};
-
-function deepFreeze(value) {
-  if (value && typeof value === 'object' && !Object.isFrozen(value)) {
-    Object.freeze(value);
-    for (const key of Object.keys(value)) deepFreeze(value[key]);
-  }
-  return value;
-}
-
-// One object, created once: the shell memoizes on the document it is given, so a new object per render would recompose (and
-// re-register) forever.
-export const NETGET_DOCUMENT = deepFreeze({
-  GUI: { children: { bars: { children: { left: { children: LEFT } } }, content: { children: CONTENT } } },
-});

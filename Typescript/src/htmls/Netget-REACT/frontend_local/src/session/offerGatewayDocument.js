@@ -1,30 +1,21 @@
-// Whether netget's document (the gateway branch at /netget) should be offered.
+// Where the gateway branch (/netget) is drawn, and where it is only a pointer.
 //
-// The visitor sees the namespace itself (Storybook example 1). The panel (NETGET_DOCUMENT: Dashboard, Domains, Logs, …)
-// lives only on the MACHINE's own origin (docs/MachineAndNamespace.md): 127.0.0.1 on this Mac (root mode), the declared
-// main server name on a VM (netget.site, for its owner: the existing gateway:admin check -- signed /check-auth
-// isOwner/isAdmin, or a stored admin session). On a namespace's origin (localhost, cleaker.me, a handle), /netget stays,
-// as a POINTER: it says where the panel is and leads there (machinePanelAddress), and never draws the panel in that
-// origin -- admin code does not share an origin, or its storage, with the surface where a person signs in (GRO-50).
-import { GATEWAY_ADMIN } from './gatewayCapabilities.js';
+// The machine's own origin (docs/MachineAndNamespace.md) -- 127.0.0.1 on this Mac (root mode), the declared main server
+// name on a VM (netget.site) -- is the gateway's own door. On a namespace's origin (localhost, cleaker.me, a handle),
+// /netget stays as a POINTER: it says where the machine's door is and leads there (machinePanelAddress), and never draws
+// gateway code in that origin -- admin code does not share an origin, or its storage, with the surface where a person
+// signs in (GRO-50).
+//
+// The panel itself (NETGET_DOCUMENT and offerGatewayDocument) is gone for now: the machine's door shows the namespace's
+// bare landing (the QR alone). What it offers next hangs from the person's connected .me tree.
 
 const clean = (p) => {
   const s = String(p == null ? '' : p);
   return s.length > 1 ? s.replace(/\/+$/, '') || '/' : s || '/';
 };
 
-/** Routes that belong to the /netget pointer (the gateway branch), plus /netget itself. */
-export const GATEWAY_BRANCH_ROUTES = Object.freeze([
-  '/netget',
-  '/home',
-  '/domains',
-  '/logs',
-  '/monad',
-  '/machine',
-  '/apps',
-  '/terms-and-conditions',
-  '/privacy-policy',
-]);
+/** Routes that belong to the /netget pointer (the gateway branch). The panel's own routes (/home, /domains, /logs, …) are gone. */
+export const GATEWAY_BRANCH_ROUTES = Object.freeze(['/netget']);
 
 /**
  * Is this the /netget pointer?
@@ -68,31 +59,4 @@ export function machinePanelAddress({ declared, host, protocol, port }) {
   const scheme = protocol === 'https:' ? 'https:' : 'http:';
   const p = /^\d{1,5}$/.test(String(port || '')) ? `:${port}` : '';
   return `${scheme}//127.0.0.1${p}/netget`;
-}
-
-/**
- * Should the shell be given NETGET_DOCUMENT?
- * Fail closed: not at the pointer, not the machine's panel origin, or the existing admin check does not pass, or it throws.
- *
- * @param {{ session: object|null, entry: object, pathname: string, resolvers: object, scope?: string, signal?: AbortSignal }} input
- * @returns {Promise<boolean>}
- */
-export async function offerGatewayDocument({ session, entry, pathname, resolvers, scope, signal }) {
-  if (!atGatewayPointer({ entry, pathname })) return false;
-  // A namespace's origin only points at the panel (atPanelPointer): the document is never offered there, to anyone.
-  if (!servesPanel(entry)) return false;
-  // Root mode: being on the machine is the access (docs/MachineAndNamespace.md). Offering a document grants nothing:
-  // parts keep their `requires`, the gateway authorizes every request.
-  if (entry && entry.rootMode) return true;
-  const resolve = resolvers && resolvers[GATEWAY_ADMIN];
-  if (typeof resolve !== 'function') return false;
-  try {
-    return Boolean(await resolve({
-      session: session || { authenticated: false, me: null },
-      scope,
-      signal,
-    }));
-  } catch {
-    return false;
-  }
 }

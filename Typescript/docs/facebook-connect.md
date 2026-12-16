@@ -2,7 +2,7 @@
 
 How the "Connect with Facebook" button works, where the namespace's Facebook App ID lives, and what still has to happen before this can be deployed to the VM.
 
-This is the operator and implementer note. The model for `keys.namespace` itself is in [NamespaceNetgetModel](./NamespaceNetgetModel.md) (section 3). The two-key design (the owner signs, the server opens) is in the monad's [Namespace-Keys](../../../monad/Typescript/typedocs/Namespace-Keys.md).
+This is the operator and implementer note. The model for `keys.namespace` itself is in [NamespaceNetgetModel](./NamespaceNetgetModel.md) (section 3). The two-key design (the owner signs, the server opens) is in the monad's [Namespace-Keys](https://github.com/neurons-me/monad/blob/main/Typescript/typedocs/Namespace-Keys.md).
 
 Nothing in this document is a secret. The Meta App Secret is never logged, never written into these docs, and never returned to the browser. The operator types it on the exchange server. Until step 5 it lives only in the server environment, as `META_APP_SECRET`.
 
@@ -23,7 +23,7 @@ If the App ID cannot be resolved, the button shows "Facebook connect is not avai
 `keys.namespace.meta.app` belongs to the namespace (`cleaker.me/keys.namespace`), not to a person's own `.keys`.
 
 - The **public App ID** is stored as is at `keys.namespace.meta.app.id`. netget reads that leaf from the local monad the gateway already talks to (`readFromMonad` via `NETGET_MONAD_ORIGIN` and `getGatewayRootNamespace`). If the tree has no id, it falls back to `META_APP_ID`.
-- The **App Secret** stays in `META_APP_SECRET` until step 5. netget does not read `keys.namespace.meta.app.secret` from the tree. Step 5 will store it encrypted to the server's key; see [Namespace-Keys](../../../monad/Typescript/typedocs/Namespace-Keys.md).
+- The **App Secret** stays in `META_APP_SECRET` until step 5. netget does not read `keys.namespace.meta.app.secret` from the tree. Step 5 will store it encrypted to the server's key; see [Namespace-Keys](https://github.com/neurons-me/monad/blob/main/Typescript/typedocs/Namespace-Keys.md).
 
 ### Browser vault (not what the server uses)
 
@@ -70,7 +70,7 @@ No wildcards, no other hosts, no query or hash. CORS echoes only those exact ori
 
 ## Deploy is blocked until `keys.*` is reserved on the VM
 
-Step 1 of [Namespace-Keys](../../../monad/Typescript/typedocs/Namespace-Keys.md) is in monad main (`292dbfaf`): an unclaimed namespace refuses writes to `keys` / `keys.*` (`KEYS_PATH_REQUIRES_CLAIM`); a claimed one needs the owner's signature. That reservation is **not on the VM yet** (the VM still runs monad `r20261108-3`). Until it is, anyone could write a fake public App ID at `keys.namespace.meta.app.id`.
+Step 1 of [Namespace-Keys](https://github.com/neurons-me/monad/blob/main/Typescript/typedocs/Namespace-Keys.md) is in monad main (`292dbfaf`): an unclaimed namespace refuses writes to `keys` / `keys.*` (`KEYS_PATH_REQUIRES_CLAIM`); a claimed one needs the owner's signature. That reservation is **not on the VM yet** (the VM still runs monad `r20261108-3`). Until it is, anyone could write a fake public App ID at `keys.namespace.meta.app.id`.
 
 This netget work stays local. It must not be deployed to the VM before that reservation is there.
 
@@ -82,7 +82,7 @@ After the reservation is on the VM, a VM deploy still needs Sui's "sube", and:
 
 ## Remaining steps
 
-From [Namespace-Keys](../../../monad/Typescript/typedocs/Namespace-Keys.md):
+From [Namespace-Keys](https://github.com/neurons-me/monad/blob/main/Typescript/typedocs/Namespace-Keys.md):
 
 1. **Reserve `keys.*` in the monad** — done in code, not yet on the VM.
 2. **netget reads the public App ID and mounts the routes** — this document's step, in netget, local only.

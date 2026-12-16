@@ -33,6 +33,7 @@ export const GATEWAY_ROUTERS = [
   'openRestyInstall.js',
   'adminSession.js',
   'gatewayAdmin.js',
+  'connect.js',
 ];
 
 // Paths the monad answers itself. The standalone backend forwarded these to

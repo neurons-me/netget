@@ -1339,6 +1339,20 @@ ${proxyHeaders}
 ${proxyHeaders}
     }
 
+    # The identity agent's signed standing (me-proof/2): the agent signs a read of exactly GET /connect/check-auth at
+    # this door, the page only forwards it, and the backend verifies it against the key anchored at the claim
+    # (backend/routes/connect.js -> connectCheckAuth.ts). Read-only. The v1 /check-auth above is unchanged.
+    location = /connect/check-auth {
+        if ($request_method = OPTIONS) {
+            add_header 'Access-Control-Allow-Origin' $http_origin always;
+            add_header 'Access-Control-Allow-Methods' 'GET, OPTIONS' always;
+            add_header 'Access-Control-Allow-Headers' 'Content-Type, X-Me-Proof' always;
+            return 204;
+        }
+        proxy_pass ${gatewayUpstream}/connect/check-auth;
+${proxyHeaders}
+    }
+
     # CleakerNetgetAdminSignView's own admin re-authentication (adminSession.ts)
     # -- fetched genuinely cross-origin (Cleaker's own origin calling netget's),
     # unlike /setup/* above, so the CORS headers here are load-bearing, not

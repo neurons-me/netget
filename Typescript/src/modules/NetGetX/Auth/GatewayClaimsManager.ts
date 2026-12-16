@@ -108,7 +108,9 @@ export type GatewayScope =
     | 'apps:read'     | 'apps:write'
     | 'routes:read'   | 'routes:write'
     | 'gateway:read'  | 'gateway:write'
-    | 'gateway:write:domain-metadata';
+    | 'gateway:write:domain-metadata'
+    // Reading the gateway's access/error logs (lua/handlers/logs.lua). Never implied by owner/admin: an explicit grant.
+    | 'gateway:control:logs-read';
 
 /**
  * Full set of scopes granted to the gateway owner.
@@ -120,6 +122,29 @@ export const FULL_ADMIN_SCOPES: GatewayScope[] = [
     'routes:read',   'routes:write',
     'gateway:read',  'gateway:write',
 ];
+
+/**
+ * What the owner holds right after claiming the gateway: the full admin set plus reading its logs. Before this the
+ * canonical record answered an owner with NO grants (monad.ai <= 3.0.2's bootstrapGatewayAuthority writes `grants[owner] = []`;
+ * later monads write this same list themselves), so a freshly claimed gateway recognized its owner and let it do nothing. Applied when the cache is materialized
+ * from the authority and the owner's own grants are absent or empty (see snapshotFromAuthorityRecord); explicit,
+ * non-empty owner grants are kept as they are.
+ */
+export const OWNER_CLAIM_SCOPES: GatewayScope[] = [
+    ...FULL_ADMIN_SCOPES,
+    'gateway:control:logs-read',
+];
+
+/** The owner's grants as this cache serves them: its explicit grants, or {@link OWNER_CLAIM_SCOPES} when it has none. */
+export function ownerClaimGrants(
+    owner: string | null,
+    grants: Record<string, GatewayScope[]>,
+): Record<string, GatewayScope[]> {
+    if (!owner) return grants;
+    const own = grants[owner];
+    if (Array.isArray(own) && own.length > 0) return grants;
+    return { ...grants, [owner]: [...OWNER_CLAIM_SCOPES] };
+}
 
 export interface GatewayClaimsLedgerClient {
     read(path: string): Promise<unknown>;
@@ -705,7 +730,7 @@ export class GatewayClaimsManager {
             gatewayId: this.gatewayId,
             owner: record.owner,
             admins: record.admins ?? {},
-            grants: (record.grants ?? {}) as Record<string, GatewayScope[]>,
+            grants: ownerClaimGrants(record.owner, (record.grants ?? {}) as Record<string, GatewayScope[]>),
             pubkeys: rawPubkeys,
             usernames: record.usernames ?? {},
             namespaces: readAnchoredNamespaces(record.namespaces),

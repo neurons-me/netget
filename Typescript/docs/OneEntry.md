@@ -1,5 +1,22 @@
 # One entry for every door, one document, permissions declared on the parts
 
+> **2026-12-16 — claims of the form `<username>.localhost @ 127.0.0.1`.** The identity agent signs, the page carries:
+> `session/gatewayConnect.js` `prepareClaim` (install code + challenge, no window) → `commitClaim` (the agent signs the admitted
+> call `netget.gateway.bootstrap`; `POST /setup/claim` with `{ state, v2 }`) → `askStanding` (the agent signs a read of
+> `GET /connect/check-auth`). netget accepts a me-proof/2 only when it binds what the v1 proof bound (`Auth/meProofV2.ts`:
+> domain/audience, namespace, nonce, expiry, and the act: gatewayId + challenge through `bodyHash`, or method/path/query/body).
+> After a claim the owner holds `OWNER_CLAIM_SCOPES` (admin set + `gateway:control:logs-read`). monad (after 3.0.2, in the
+> repo, unpublished) verifies me-proof/2 at `POST /api/v1/gateway/:id/bootstrap` on its own and writes the owner's scopes
+> itself; monad.ai ≤ 3.0.2 refuses the v2 bootstrap, so `tests/gateway-local-claim.test.ts` passes only against the newer
+> monad (`npm run test:local-claim:monad-repo` with `NETGET_TEST_MONAD_AI`, see `tests/_monadUnderTest.mjs`) until netget
+> depends on a published release. Still only on `dev/agent-local`: `GET /api/v1/agent/open`. Not mounted on the page
+> yet: the QR.me needs `identityConnect` in namespace mode (this.gui). Tests: `tests/me-proof-v2.test.ts`, `tests/gateway-local-claim.test.ts`.
+> The root is the gateway's monad's, not a constant: `/setup/challenge` answers `root`, and the page refuses in words
+> (`explainClaimError`) when it is not the one typed. The machine is the root: in the newer monad a new monad defaults to
+> `localhost`, and the hostname is a name derived from it (still its own: `alice.<hostname>` keeps claim, keychain, surface and
+> gateway). A monad.ai ≤ 3.0.2 started without ME_NAMESPACE serves its hostname, so `<username>.localhost` is not its own there.
+> The move is rehearsed on a disposable monad by `npm run test:reroot-rehearsal` (`tests/monad-reroot-rehearsal.test.ts`).
+
 > **2026-12-15 — the panel is gone.** `NETGET_DOCUMENT`, `offerGatewayDocument`, `DoorRouter` and the panel's pages
 > (Dashboard, Domains, Logs, Machine, Monad, Apps, Terms, Privacy) were removed from `frontend_local`. Every door, `127.0.0.1`
 > included, now mounts `<Cleaker>` in namespace mode with nothing over it (the bare QR.me landing); `/netget` on a

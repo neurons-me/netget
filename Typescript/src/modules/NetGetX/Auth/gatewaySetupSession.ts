@@ -38,6 +38,8 @@ import { resolveSurface } from '../../../kernel/topologyResolver.js';
 import { getMonadName } from '../../../kernel/netgetMonadProcess.js';
 import { GatewayClaimsManager } from './GatewayClaimsManager.js';
 import { fetchKeychainKey, verifyEd25519SignatureFromPem, pemToRawEd25519PublicKeyBase64Url } from './keychainKeyVerification.js';
+import { canonicalJson, decodeProofHeader, parseV2Bytes, verifyProof, type V2Proof } from 'this.me';
+import { checkClaimProofV2, claimBody } from './meProofV2.js';
 import { getMonadStatus, issueInstallationAuthorization, readMonadRecord } from 'monad.ai';
 
 const SESSION_FILENAME = 'setup-session.json';
@@ -114,6 +116,14 @@ export interface ClaimProof {
   signature: string;
   timestamp: number;
   state: string;
+  /**
+   * me-proof/2 from the identity agent (this.gui src/agent): the X-Me-Proof value, base64url(JSON{ bytes, signature }),
+   * of the admitted call `netget.gateway.bootstrap`. The page at 127.0.0.1 never signs: it only carries this. When
+   * present it is the ONLY signature considered, namespace/identityHash/keyId are read from its signed bytes (any
+   * plain field that disagrees is refused), and it must pass checkClaimProofV2 (meProofV2.ts): the same bindings as
+   * the v1 claim -- this session's gatewayId and challenge, the namespace, a nonce, an expiry, the authority, the page.
+   */
+  v2?: string;
 }
 
 
@@ -457,6 +467,31 @@ export function issueClaimChallenge(setupToken: string, returnOrigin: string, re
  *   8. Persisted-check: reads the local cache back before reporting success.
  *   9. Consumes the session — bootstrap access is now permanently gone.
  */
+/**
+ * The root this gateway's own monad serves (its record's namespace; no ME_NAMESPACE means the machine's hostname), or
+ * null when there is no record. Public: a name.
+ */
+export async function ownMonadRoot(): Promise<string | null> {
+  try {
+    const record = await readMonadRecord(getMonadName());
+    const root = String((record as { namespace?: string } | null)?.namespace || '').trim().toLowerCase();
+    return root || null;
+  } catch {
+    return null;
+  }
+}
+
+/** Why a namespace is not this installation's, in words: which root the monad serves and what a claim must look like. */
+async function rootHint(namespace: string): Promise<string> {
+  const root = await ownMonadRoot();
+  if (!root) return '';
+  const nsRoot = namespace.includes('.') ? namespace.slice(namespace.indexOf('.') + 1) : namespace;
+  if (nsRoot === root || namespace === root) return '';
+  return ` This gateway's monad serves the root "${root}", not "${nsRoot}": a claim here must be <username>.${root}. `
+    + `Serving "${nsRoot}" means restarting the monad with ME_NAMESPACE=${nsRoot} -- a decision that changes which names `
+    + `are its own (rehearse it first: tests/monad-reroot-rehearsal.test.ts).`;
+}
+
 export async function commitSignedClaim(
   setupToken: string,
   proof: ClaimProof,
@@ -475,9 +510,24 @@ export async function commitSignedClaim(
     return { ok: false, message: 'This claim does not match the setup attempt that started it.' };
   }
 
-  const namespace = String(proof.namespace || '').trim().toLowerCase();
-  const identityHash = String(proof.identityHash || '').trim();
-  const keyId = String(proof.keyId || '').trim();
+  // The agent's v2 proof, when the claim carries one: its signed bytes are the only source of who claims.
+  let v2: V2Proof | null = null;
+  let namespace = String(proof.namespace || '').trim().toLowerCase();
+  let identityHash = String(proof.identityHash || '').trim();
+  let keyId = String(proof.keyId || '').trim();
+  if (proof.v2 != null) {
+    v2 = decodeProofHeader(proof.v2);
+    const signed = v2 ? parseV2Bytes(v2.bytes) : null;
+    if (!v2 || !signed || signed.op !== 'call') {
+      return { ok: false, message: 'The agent proof (me-proof/2) is malformed.' };
+    }
+    for (const [plain, inProof] of [[namespace, signed.namespace], [identityHash, signed.identityHash], [keyId, signed.keyId]] as const) {
+      if (plain && plain !== inProof) return { ok: false, message: 'The claim fields do not match what the agent signed.' };
+    }
+    namespace = signed.namespace;
+    identityHash = signed.identityHash;
+    keyId = signed.keyId;
+  }
   if (!namespace || !identityHash || !keyId) {
     return { ok: false, message: 'Claim is missing namespace, identityHash, or keyId.' };
   }
@@ -518,7 +568,26 @@ export async function commitSignedClaim(
   // function has no independent check of its own.
   const surface = await resolveSurface({ namespace });
   if (!surface) {
-    return { ok: false, message: 'Could not find a live surface serving that namespace.' };
+    return { ok: false, message: 'Could not find a live surface serving that namespace.' + await rootHint(namespace) };
+  }
+
+  // v2: equivalent to the v1 claim before anything else is looked up. The authority (audience) is this netget's own
+  // monad, as resolved for the namespace (verifyOwnMonadSurface below confirms it is ours) or as netget knows it; the
+  // page (origin) is the one this session recorded at /setup/challenge.
+  if (v2) {
+    const audiences = new Set<string>();
+    try { audiences.add(new URL(surface.url).origin); } catch { /* not an origin */ }
+    try { const own = String(process.env.NETGET_MONAD_ORIGIN || '').trim(); if (own) audiences.add(new URL(own).origin); } catch { /* unset */ }
+    let signedAudience = '';
+    try { signedAudience = String(parseV2Bytes(v2.bytes)?.audience || ''); } catch { /* checked below */ }
+    const audience = audiences.has(signedAudience) ? signedAudience : (audiences.values().next().value ?? '');
+    const checked = checkClaimProofV2(v2, {
+      gatewayId: record.gatewayId,
+      challenge: record.challenge,
+      audience,
+      origin: record.callbackOrigin,
+    });
+    if (checked.ok === false) return { ok: false, message: `The agent proof was refused (${checked.error}).` };
   }
 
   const expectedMessage = normalizeProofMessage({
@@ -550,7 +619,9 @@ export async function commitSignedClaim(
     return { ok: false, message: 'That namespace\'s claim does not match the asserted identity.' };
   }
 
-  const validSignature = verifyEd25519SignatureFromPem(keychainKey.publicKey, expectedMessage, proof.signature);
+  const validSignature = v2
+    ? await verifyProof(keychainKey.publicKey, v2)
+    : verifyEd25519SignatureFromPem(keychainKey.publicKey, expectedMessage, proof.signature);
   if (!validSignature) {
     return { ok: false, message: 'Signature verification failed.' };
   }
@@ -628,15 +699,27 @@ export async function commitSignedClaim(
     const bootstrapUrl = `${surface.url.replace(/\/+$/, '')}/api/v1/gateway/${encodeURIComponent(record.gatewayId)}/bootstrap`;
     let bootstrapBody: { ok?: boolean; error?: string } | null = null;
     try {
-      const bootstrapRes = await fetch(bootstrapUrl, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
-          namespace, identityHash, keyId, challenge: record.challenge, timestamp: proof.timestamp, signature: proof.signature, username,
-        }),
-      });
+      // v2: the agent's signed request is forwarded exactly as it was approved -- the same path, the canonical body its
+      // bodyHash covers, the proof as X-Me-Proof -- for the monad to verify on its own (see docs/OneEntry.md, 2026-12-16:
+      // monad.ai after 3.0.2 verifies me-proof/2 at bootstrap; an older monad refuses it and nothing is written).
+      const bootstrapRes = v2
+        ? await fetch(bootstrapUrl, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', 'x-me-proof': String(proof.v2) },
+          body: canonicalJson(claimBody({ gatewayId: record.gatewayId, challenge: record.challenge })),
+        })
+        : await fetch(bootstrapUrl, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            namespace, identityHash, keyId, challenge: record.challenge, timestamp: proof.timestamp, signature: proof.signature, username,
+          }),
+        });
       bootstrapBody = await bootstrapRes.json().catch(() => null);
       if (!bootstrapRes.ok || !bootstrapBody?.ok) {
+        if (bootstrapBody?.error === 'NAMESPACE_NOT_LOCAL_TO_THIS_INSTALLATION') {
+          return { ok: false, message: 'That namespace does not belong to this installation.' + await rootHint(namespace) };
+        }
         if (bootstrapBody?.error === 'ALREADY_BOOTSTRAPPED') {
           return { ok: false, message: `Gateway "${record.gatewayId}" is already bound to a different identity.` };
         }

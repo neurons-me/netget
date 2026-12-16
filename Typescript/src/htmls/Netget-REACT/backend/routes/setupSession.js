@@ -14,7 +14,8 @@
  * introducing).
  */
 import express from "express";
-import { verifySetupCode, issueClaimChallenge, commitSignedClaim, verifyClaimCallback } from "../../../../modules/NetGetX/Auth/gatewaySetupSession.ts";
+import { verifySetupCode, issueClaimChallenge, commitSignedClaim, verifyClaimCallback, ownMonadRoot } from "../../../../modules/NetGetX/Auth/gatewaySetupSession.ts";
+import { getNetgetMonadOrigin } from "../../../../kernel/netgetMonadProcess.ts";
 
 const router = express.Router();
 
@@ -40,13 +41,18 @@ router.post('/setup/verify-callback', (req, res) => {
     res.json({ ok: verifyClaimCallback(state, returnOrigin, returnPath) });
 });
 
-router.post('/setup/challenge', (req, res) => {
+router.post('/setup/challenge', async (req, res) => {
     const setupToken = String(req.body?.setupToken || '');
     const returnOrigin = String(req.body?.returnOrigin || '');
     const returnPath = String(req.body?.returnPath || '');
     const result = issueClaimChallenge(setupToken, returnOrigin, returnPath);
     if (!result.ok) return res.status(401).json(result);
-    res.json(result);
+    // The authority the identity agent's claim is addressed to (me-proof/2 audience): this netget's own monad, where a
+    // local namespace (<username>.localhost) and its keychain live. Public: an origin, nothing else.
+    const audience = await getNetgetMonadOrigin().then((o) => new URL(o).origin).catch(() => null);
+    // The root that monad serves: a claim must be <username>.<root> (the page refuses early, in words, when it is not).
+    const root = await ownMonadRoot();
+    res.json({ ...result, audience, root });
 });
 
 router.post('/setup/claim', async (req, res) => {

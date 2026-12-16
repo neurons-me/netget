@@ -61,6 +61,8 @@ export const OWN_AUTH_ROUTES = [
   /^POST \/admin-session\//,
   /^POST \/gateway-admin\//,
   /^GET \/logs$/,
+  // The identity agent's signed standing: verifies its own me-proof/2 (connectCheckAuth.ts) and only reads.
+  /^GET \/connect\/check-auth$/,
   // The install screen of a fresh machine: each of these checks its own caller (openRestyInstall.js requireAuth).
   /^(GET|POST) \/openresty\/install/,
 ];

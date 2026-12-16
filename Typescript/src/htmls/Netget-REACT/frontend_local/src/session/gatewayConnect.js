@@ -12,9 +12,11 @@
 //     /setup/challenge, sign, POST /setup/claim; gatewaySetupSession.ts commitSignedClaim). An owner -> the signed
 //     /check-auth (lua/handlers/auth.lua), whose answer is the standing.
 //
-// Not wired into the page yet: the QR.me of the bare landing (this.gui Cleaker/Namespace) has no identityConnect and does
-// not report an edited address, and the agent's signature is not accepted by /check-auth or the claim today (they verify
-// the v1 X-Me-Proof). See docs/OneEntry.md (2026-12-15 note).
+// 2026-12-16: the claim and the standing accept the AGENT's me-proof/2 (/setup/claim's `v2`, GET /connect/check-auth),
+// verified by netget only when it binds what v1 bound (modules/NetGetX/Auth/meProofV2.ts). The flow for
+// <username>.localhost is below (prepareClaim / commitClaim / askStanding). Still not mounted on the page: the QR.me of
+// the bare landing (this.gui Cleaker/Namespace) has no identityConnect in namespace mode yet. See docs/OneEntry.md.
+import { bodyHash, canonicalJson } from 'this.me';
 
 export const NETGET_KEY_PATH = 'keys.netget';
 export const DEFAULT_SIGNER_NAMESPACE = 'localhost';
@@ -133,4 +135,156 @@ export function standingText(standing) {
   const s = standing || { role: 'none', scopes: [] };
   const head = ROLE_TEXT[s.role] || ROLE_TEXT.none;
   return s.scopes && s.scopes.length ? `${head} · ${s.scopes.join(', ')}` : head;
+}
+
+// ── claims of the form <username>.localhost @ 127.0.0.1 (Sui, 2026-12-16) ───────────────────────────────────────────────
+// The person taps the QR, types a username (suign) and the gateway is claimed with owner suign.localhost: a namespace
+// local to this installation (monad's isNamespaceLocalToThisInstallation: its root is the monad's own root, localhost).
+// The IDENTITY AGENT signs every step (its own window, its own origin, its key <that .me>.keys.netget); this page only
+// carries what it returns. Each agent step opens a window, so each must be started by a click (popup blockers):
+//   1. prepareClaim (network only): /setup/verify-code (the install code netget printed), /setup/challenge.
+//   2. click -> agent signs claimOperation (the admitted call netget.gateway.bootstrap) -> claimProofV2 -> /setup/claim.
+//   3. click -> agent signs checkAuthOperation (a read of GET /connect/check-auth at this door) -> the standing.
+
+export const LOCAL_ROOT = 'localhost';
+export const CLAIM_KIND = 'netget.gateway.bootstrap';
+export const CHECK_AUTH_PATH = '/connect/check-auth';
+const LABEL = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+
+/** <username>.localhost from what the person typed ("suign" or "suign.localhost"); throws USERNAME_INVALID otherwise. */
+export function localClaimNamespace(input, root = LOCAL_ROOT) {
+  const r = lower(root);
+  let u = lower(input);
+  if (u.endsWith('.' + r)) u = u.slice(0, -(r.length + 1));
+  if (!LABEL.test(u)) throw new Error('USERNAME_INVALID');
+  return u + '.' + r;
+}
+
+/** The QR's line: "<namespace> @ <door>" (e.g. "suign.localhost @ 127.0.0.1"). */
+export function doorLine(namespace, door = '127.0.0.1') {
+  return lower(namespace) + ' @ ' + String(door || '').trim();
+}
+
+/** What a call's bodyHash covers: this.me's canonical JSON (the proof codec every signer and verifier imports). */
+export const canonicalBody = canonicalJson;
+
+/**
+ * The claim the agent is asked to sign: the admitted call netget.gateway.bootstrap (this.gui admittedOperations.ts),
+ * for exactly this session's gatewayId and challenge, addressed to the authority /setup/challenge named (audience).
+ * Precompute it BEFORE the click: the agent's window must open synchronously inside it.
+ */
+export async function claimOperation({ challenge, root = LOCAL_ROOT, ttlMs = 120000 }) {
+  if (!challenge || !challenge.gatewayId || !challenge.challenge) throw new Error('CHALLENGE_REQUIRED');
+  if (!challenge.audience) throw new Error('AUDIENCE_REQUIRED');
+  const body = { challenge: String(challenge.challenge), gatewayId: String(challenge.gatewayId) };
+  return Object.freeze({
+    action: 'call',
+    kind: CLAIM_KIND,
+    namespace: lower(root),
+    audience: new URL(String(challenge.audience)).origin,
+    method: 'POST',
+    path: '/api/v1/gateway/' + encodeURIComponent(body.gatewayId) + '/bootstrap',
+    body,
+    bodyHash: bodyHash(body),
+    ttlMs,
+  });
+}
+
+/** The read the agent signs for the standing: exactly GET /connect/check-auth, no query, at this door. */
+export function checkAuthOperation({ audience, root = LOCAL_ROOT, ttlMs = 60000 }) {
+  return Object.freeze({
+    action: 'read',
+    namespace: lower(root),
+    audience: new URL(String(audience)).origin,
+    method: 'GET',
+    path: CHECK_AUTH_PATH,
+    query: '[]',
+    ttlMs,
+  });
+}
+
+/** The agent's answer (this.gui AgentGrant), checked: a proof, and the public identity of exactly the signer asked for. */
+export function grantFor(grant, signer) {
+  if (!grant || typeof grant.proof !== 'string' || !grant.proof) throw new Error('GRANT_REQUIRED');
+  const id = publicIdentity(grant.identity);
+  if (id.namespace !== lower(signer)) throw new Error('SIGNER_MISMATCH');
+  return Object.freeze({ proof: grant.proof, identity: id });
+}
+
+/** POST /setup/claim's proof for an agent-signed claim: the round-tripped state and the agent's me-proof/2, nothing else. */
+export function claimProofV2({ grant, state, signer }) {
+  const g = grantFor(grant, signer);
+  if (!state) throw new Error('STATE_REQUIRED');
+  return Object.freeze({ state: String(state), v2: g.proof });
+}
+
+/**
+ * Step 1, network only (no window): the install code, then the challenge. transports: { gatewayIdentity(),
+ * verifyCode(code) -> { setupToken }, challenge({ setupToken, returnOrigin, returnPath }) -> { gatewayId, challenge,
+ * state, audience } }. root: the gateway's root (what /main-server-namespace declares; localhost by default). When the
+ * gateway already has an owner it returns { owned: true } and only the standing is asked.
+ */
+export async function prepareClaim({ username, setupCode, origin, transports, root = LOCAL_ROOT }) {
+  const signer = localClaimNamespace(username, root);
+  if (connectStep(await transports.gatewayIdentity()) !== 'claim') return Object.freeze({ signer, owned: true });
+  const code = String(setupCode || '').trim();
+  if (!code) throw new Error('SETUP_CODE_REQUIRED');
+  const verified = await transports.verifyCode(code);
+  if (!verified || !verified.setupToken) throw new Error('SETUP_CODE_REFUSED');
+  const challenge = await transports.challenge({ setupToken: verified.setupToken, returnOrigin: new URL(origin).origin, returnPath: '/' });
+  if (!challenge || !challenge.state) throw new Error('CHALLENGE_REFUSED');
+  // The root the gateway's monad actually serves (/setup/challenge 'root'). A claim must be <username>.<that root>: refuse
+  // here, in words, rather than let the agent sign something the monad will call foreign.
+  const served = lower(challenge.root);
+  if (served && served !== lower(root)) throw new Error('ROOT_NOT_SERVED:' + served);
+  const operation = await claimOperation({ challenge, root });
+  return Object.freeze({ signer, owned: false, setupToken: verified.setupToken, state: challenge.state, operation });
+}
+
+/** Step 2, from a click: the agent signs the prepared claim, netget commits it. transports: { agent(op), claim({ setupToken, proof }) }. */
+export async function commitClaim({ prepared, transports }) {
+  if (!prepared || prepared.owned) throw new Error('NOTHING_TO_CLAIM');
+  const grant = await transports.agent(prepared.operation);
+  const proof = claimProofV2({ grant, state: prepared.state, signer: prepared.signer });
+  const result = await transports.claim({ setupToken: prepared.setupToken, proof });
+  if (!result || result.ok !== true) throw new Error('CLAIM_REFUSED:' + String((result && result.message) || 'unknown'));
+  return Object.freeze({ signer: prepared.signer, ownerUsername: result.ownerUsername || prepared.signer.split('.')[0] });
+}
+
+/** Step 3, from a click: the agent signs the read, netget answers the standing. transports: { agent(op), checkAuth(proof) }. */
+export async function askStanding({ signer, origin, transports, root = LOCAL_ROOT }) {
+  const grant = grantFor(await transports.agent(checkAuthOperation({ audience: origin, root })), signer);
+  const standing = standingFrom(await transports.checkAuth(grant.proof));
+  return Object.freeze({ standing, text: standingText(standing), line: doorLine(signer, new URL(origin).host) });
+}
+
+/**
+ * The gateway's root for the page: what /main-server-namespace declared (entryContext's entry.namespace on the machine's
+ * door), else localhost. Never guessed from the address bar of another door.
+ */
+export function claimRoot(entry) {
+  const ns = lower(entry && entry.namespace);
+  return ns && NAMESPACE.test(ns) ? ns : LOCAL_ROOT;
+}
+
+const CLAIM_ERROR_TEXT = {
+  USERNAME_INVALID: 'A username is one label: lowercase letters, digits and hyphens (for example suign).',
+  SETUP_CODE_REQUIRED: 'Type the install code netget printed in the terminal (netget claim).',
+  SETUP_CODE_REFUSED: 'That install code was not accepted (wrong, expired or used up). Run netget claim for a new one.',
+  CHALLENGE_REFUSED: 'The gateway did not open the claim. Run netget claim for a new install code.',
+  AUDIENCE_REQUIRED: 'The gateway did not say which monad holds its authority.',
+  SIGNER_MISMATCH: 'Your .me agent answered for a different .me than the one you typed.',
+  NOTHING_TO_CLAIM: 'This gateway already has an owner.',
+};
+
+/** One sentence for a claim error (the page's refusal), or null for an unknown one. */
+export function explainClaimError(error) {
+  const msg = String((error && error.message) || error || '');
+  if (msg.startsWith('ROOT_NOT_SERVED:')) {
+    const served = msg.slice('ROOT_NOT_SERVED:'.length);
+    return 'This gateway\'s monad serves "' + served + '", not localhost: a claim here would be <username>.' + served
+      + '. Making it localhost means restarting that monad with ME_NAMESPACE=localhost, which changes which names are its own -- decide and rehearse it first.';
+  }
+  if (msg.startsWith('CLAIM_REFUSED:')) return msg.slice('CLAIM_REFUSED:'.length);
+  return CLAIM_ERROR_TEXT[msg] || null;
 }

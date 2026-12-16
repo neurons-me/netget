@@ -49,15 +49,11 @@ export interface DomainTreeView {
 }
 
 /** Reads one path of one namespace from the gateway's monad: undefined when absent, throws when the read fails. */
-export type TreeReader = (namespace: string, path: string) => Promise<unknown>;
+import type { TreeReader } from './treeKeys.js';
+export type { TreeReader };
 
-export function escapeDomainKey(domain: string): string {
-  return domain.toLowerCase().trim().replace(/\./g, '__DOT__');
-}
-
-export function unescapeDomainKey(key: string): string {
-  return key.replace(/__DOT__/g, '.');
-}
+import { escapeTreeKey as escapeDomainKey, unescapeTreeKey as unescapeDomainKey } from './treeKeys.js';
+export { escapeDomainKey, unescapeDomainKey };
 
 /**
  * What an approval binds: the declaration's type and target, nothing else (no cert paths, no email: those are not the

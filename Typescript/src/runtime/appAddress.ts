@@ -12,7 +12,7 @@
 // The port is transport (NRP v0.3.0 rule 1): it is dropped before anything is decided, so `sui.localhost:8099/apps/x`
 // and `sui.localhost/apps/x` are the same app. An IP literal names the machine, not a space: it is not resolved here,
 // and the caller keeps its own meaning for it (the registry of processes behind `/apps/<name>`).
-import { APP_NAME } from './appTree.js';
+import { APP_NAME, DNS_LABEL } from './appTree.js';
 
 export type AppKind = 'apps' | 'sites';
 
@@ -41,8 +41,6 @@ export type AppAddressRefusal =
 
 export type AppAddressResult = { ok: true; address: AppAddress } | { ok: false; reason: AppAddressRefusal };
 
-/** Same label shape cleaker uses for a namespace label (src/namespace/expression.ts). */
-const DNS_LABEL = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
 const IPV4 = /^\d{1,3}(\.\d{1,3}){3}$/;
 
 /** The host without its port, lowercased, without a trailing dot. `[::1]:80` -> `::1`. */

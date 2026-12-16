@@ -23,10 +23,11 @@ import {
     sanitizeOwnerLabel,
 } from "../../../../kernel/domainStore.ts";
 import { readDomains, readDomain, monadTreeReader } from "../../../../runtime/domainRead.ts";
-import { readAppTree, describeApps, sitesDir, readUserApps, describeUserApps } from "../../../../runtime/appTree.ts";
+import { readAppTree, describeApps, sitesDir, readUserApps, describeUserApps, isDnsLabel } from "../../../../runtime/appTree.ts";
 import { readUsersFromMonad } from "../../../../kernel/monadHttpClient.ts";
 import { decideAppRequest } from "../../../../runtime/appResolve.ts";
-import { getNetgetMonadOrigin, getGatewayRootNamespace } from "../../../../kernel/netgetMonadProcess.ts";
+import { readDoorReservations } from "../../../../runtime/appDoors.ts";
+import { getNetgetMonadOrigin, getGatewayRootNamespace, getMonadName } from "../../../../kernel/netgetMonadProcess.ts";
 import { resolveSurface } from "../../../../kernel/topologyResolver.ts";
 import { loadOrCreateXConfig } from "../../../../modules/NetGetX/config/xConfig.ts";
 import { GatewayClaimsManager } from "../../../../modules/NetGetX/Auth/GatewayClaimsManager.ts";
@@ -777,7 +778,13 @@ router.get('/apps-tree', async (req, res) => {
     }
     const domains = await readDomains().catch(() => []);
     const out = describeApps(view, sitesDir(getNetgetDataDir()), domains, { withFolders: await mayReadGatewayConfig(req) });
-    res.json({ success: true, root, ...out });
+    // On the admin block (localhost/apps/<name>) a door of this installation answers first (src/runtime/appDoors.ts):
+    // a root app with the same name is declared, but not reached there. Shown as a conflict, never as published.
+    const doors = readDoorReservations(getNetgetDataDir(), getMonadName());
+    if (doors.known) {
+        for (const app of out.apps) if (app.source === 'root' && doors.names.includes(app.name)) app.adminDoorConflict = true;
+    }
+    res.json({ success: true, root, ...out, doors });
 });
 
 // The users of this gateway's root and their apps (docs/AppsInTheTree.md, step 6): for each user the monad lists to the
@@ -795,11 +802,10 @@ router.get('/apps-users', async (req, res) => {
         return res.status(502).json({ error: 'The gateway could not read its users or apps.', code: 'TREE_UNREADABLE', detail: error instanceof Error ? error.message : String(error) });
     }
     const sites = sitesDir(getNetgetDataDir());
-    const label = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
     const users = [];
     let withoutApps = 0;
     for (const handle of handles) {
-        if (!label.test(handle)) continue;
+        if (!isDnsLabel(handle)) continue;
         try {
             const row = describeUserApps(handle, await readUserApps(root, handle, read, rootView), sites);
             if (row.own.length === 0 && row.notServed.length === 0) { withoutApps += 1; continue; }
@@ -836,8 +842,9 @@ router.get('/__netget/app-resolve', async (req, res) => {
             sites: sitesDir(getNetgetDataDir()), rootView: appRootViewCache.view,
         });
         return res.json(decision);
-    } catch {
-        return res.json({ kind: 'fallback', why: 'tree unreadable' });
+    } catch (error) {
+        // could not decide is never "not mine": nginx answers 503 for the app path, it does not ask anything else
+        return res.json({ kind: 'unavailable', why: error instanceof Error ? error.message : 'tree unreadable' });
     }
 });
 

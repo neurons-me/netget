@@ -12,6 +12,8 @@ import {
 import { MKCERT_CERT_PATH, MKCERT_KEY_PATH } from '../Domains/SSL/mkcert/mkcert.ts';
 import { getDomainMapPath } from '../../../runtime/domainMap.ts';
 import { sitesDir } from '../../../runtime/appTree.ts';
+import { doorName } from '../../../runtime/appDoors.ts';
+import { getMonadName } from '../../../kernel/netgetMonadProcess.ts';
 import { readReportedApps } from '../../../runtime/appRegistry.ts';
 import { doorDenyRules } from './doorDenyRules.ts';
 import { letsEncryptLiveRoot } from '../../../runtime/letsEncryptPaths.ts';
@@ -742,7 +744,14 @@ ${proxyHeaders}
   // block with $netget_app_tree: the `*.localhost` block and the admin block (localhost / 127.0.0.1) only.
   // proxy_pass carries variables here, so its host must be a literal address (no resolver): `localhost` -> 127.0.0.1.
   const appTreeUpstream = gatewayUpstream.replace(/^http:\/\/localhost:/, 'http://127.0.0.1:');
-  const appTreeSitesDir = sitesDir(xConfig).replaceAll('\\', '/');
+  // The sites folder as it really is (macOS: /var -> /private/var), so nginx's own symlink check below starts exactly at
+  // it: the folder is the operator's and trusted; nothing below it (an owner, an app, a release, a file) may be a
+  // symlink. The same rule the decision applies (appTree.ts physicallyBelow, appResolve.ts fileInRelease), enforced again
+  // when nginx opens the file, so a folder swapped after the decision is not followed either.
+  const appTreeSitesDir = (() => {
+    const dir = sitesDir(xConfig);
+    try { return fs.realpathSync(dir); } catch { return dir; }
+  })().replaceAll('\\', '/');
   const appTreeLocations = `
     # Apps of the tree, by path (lib/app_tree.lua): what the tree declares under /apps/<name>, /sites/<name>.
     set $netget_app_tree 1;
@@ -759,12 +768,18 @@ ${proxyHeaders}
     location ^~ /__netget_sites/ {
         internal;
         alias ${appTreeSitesDir}/;
+        disable_symlinks on from=${appTreeSitesDir};
         add_header Cache-Control "no-cache" always;
     }
 `;
   // In the admin block /apps/<name> already reaches monad_proxy.lua (which asks first); /sites/<name> has no other meaning
   // there, so a site the tree does not serve is a plain 404.
+  // On the admin block, /apps/<name> is also a monad's door. The names of this installation's doors are the tree's to
+  // leave alone, whatever the state of the gateway's API (src/runtime/appDoors.ts): the gateway's own monad, written
+  // here, and the signed monad catalog, read by lib/app_tree.lua on each request.
+  const ownDoor = doorName(getMonadName());
   const appTreeAdminSitesLocation = `
+    set $netget_app_doors "${ownDoor}";
     location ~ ^/sites/[^/]+ {
         rewrite_by_lua_block {
             local ok, app_tree = pcall(require, "lib.app_tree")

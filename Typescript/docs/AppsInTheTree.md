@@ -57,7 +57,7 @@ separately (the build goes to `<sitesDir>/<name>/<release>` on the VM); the writ
   reader only reads approvals from the root, so one written elsewhere is ignored.
 - Process apps: whether the tree's `monad` field should bind which registered process may answer `app:<name>`.
 
-## Root apps, user apps, inheritance (design, 2026-12-15; nothing here is built)
+## Root apps, user apps, inheritance (design 2026-12-15; built in steps 1-6 below, not installed in the machine's nginx)
 
 Agreed in conversation with the owner; recorded to be reviewed, not a contract yet.
 
@@ -179,6 +179,10 @@ Limits, checked against `.me` (`me/Typescript/src/evaluator.ts`, 2026-12-15):
    `/apps/<name>` to `/apps/<name>/`, serves a file or the app's `index.html`; an owner's name that is not served is a 404
    with its reason; `/apps` alone, unknown names, nested names, IP literals and unsafe paths go where they went before.
    `<name>.<root>` no longer serves an app. `dev-env app publish ... [--as <agent>] [--inherit]`, `apps [--as <agent>]`.
+   Since the refactor (below) the dev-env front no longer decides by itself: it runs netget's `serveAppRequest`, the
+   same decision nginx asks for. Three things changed with it, all toward what nginx does: a process app and a POST now
+   go where they went before (the dev-env used to answer 404 / serve the file), and a symlink that leads out of a
+   release is refused (the dev-env used to follow it).
 5. **Serving by path in nginx** (built, tested through a disposable OpenResty in `tests/apps-by-path-openresty.test.ts`;
    not installed in the machine's nginx). The `*.localhost` block and the admin block set `$netget_app_tree`; their
    handlers (`surface_proxy.lua`, `monad_proxy.lua`) first call `lua/lib/app_tree.lua`, which asks the gateway's API
@@ -203,8 +207,279 @@ Limits, checked against `.me` (`me/Typescript/src/evaluator.ts`, 2026-12-15):
    attribution (`dev-env log`) is not shown here. On a two-label root (`rig.localhost`) the monad's directory lists
    the root as a user of `localhost` (known resolver limit), so the list is only meaningful with a one-label root.
 
+### The algebra
+
+The model as sets and maps. It is written apart from the code in `tests/helpers/appAlgebra.ts`, and
+`tests/app-algebra.test.ts` holds the implementation to it on random worlds.
+
+**Objects.** `N` app names, `H` handles (one DNS label), `r` the root.
+
+- `Rec` is the records: an entry kind (`static`, `dist` = file; `vite`, `server` = process), a release, and an `inherit`
+  flag.
+- `T_r, T_h : N ⇀ Rec ∪ {null}` are the root's records and user `h`'s records (`<h>.<r>/netget.apps`).
+- `Ap : N ⇀ (owner, hash)` is the root's approvals of process apps (`<r>/netget.appHosting`).
+
+**Derived sets.**
+
+    C_h = { n | T_h(n) ≠ null }                                   what h claims, valid or not
+    U_h = { n ↦ T_h(n) | n ∈ C_h, valid, (file ∨ Ap(n) = (h.r, hash T_h(n))) }   what h serves of its own
+    I_r = { n ↦ T_r(n) | valid, inherit = true }                  what the root passes down
+
+**Views.** What each host sees:
+
+    V_h = U_h  ∪  I_r |_(N ∖ C_h)          a user: its own, then the root's it does not claim
+    V_∅ = { n ↦ T_r(n) | valid }           the root's own host
+
+`V_h` is a prioritized union, `U_h ▷ I_r`, with one difference: what it shadows is the user's *claims* `C_h`, not only
+what the user serves (`dom U_h`). An invalid or unapproved record of `h` still hides the root's app, and the request
+is refused with the reason (`COVERED_BY_USER` on the root's side). `null` is no claim, so it covers nothing.
+
+**Address.**
+
+    α(host, path) = (h | ∅, n, rest)  or  ⊥reason
+
+`α` strips the port, lowercases, and drops a trailing dot. It refuses IP literals, nested names, other roots and unsafe
+paths.
+
+The port rule (D2 below) is a rule of this resolver: on one installation, `localhost:80/apps/x` and `localhost:8099/apps/x`
+are decided the same way. It says nothing about two servers on two ports having the same tree or the same authority;
+that is a separate question, settled in NRP (a port is transport, a surface is not proof of authority).
+
+**Decision.** `δ(host, path, m) ∈ { file f, redirect ℓ, refused ρ, fallback, unavailable }`:
+
+    m ∉ {GET, HEAD} or α = ⊥                         -> fallback     (not a path this tree governs: decided by the grammar, no read)
+    the tree cannot be read                          -> unavailable  (503: "could not decide" is never "not mine")
+    n ∉ dom V ∪ C                                    -> fallback     (the tree says: not one of its apps)
+    n ∈ C ∖ dom U (user) / declared, not valid (root) -> refused ρ
+    V(n) is a process                                -> fallback
+    no trailing slash                                -> redirect path + "/" + query
+    release not here                                 -> refused RELEASE_NOT_ON_THIS_MACHINE
+    release here but not a real folder of its owner  -> refused RELEASE_NOT_CONTAINED
+    otherwise                                        -> file φ(release(V(n)), rest)  (φ: file, dir index, SPA index)
+
+**Doors and the tree on the admin block.** On `localhost` / `127.0.0.1`, `/apps/<name>` is also how a monad is
+reached: its door. Who owns a name there is decided by the installation's own records, never by whether the gateway's
+API is up:
+
+| On the admin block | Result |
+|---|---|
+| the name is reserved by a door of this installation | that door answers, whatever the API's state |
+| no reservation | the tree decides (the table above) |
+| the tree must decide and cannot be read | `503 unavailable` |
+| the reservations cannot be read (a catalog that exists but does not parse) | `503 reservations-unknown`: never "the name is free" |
+| a tree app whose name a door reserves | `GET /apps-tree` marks it `adminDoorConflict`; the panel shows it as a conflict, not as live |
+
+The reservations (`src/runtime/appDoors.ts`, read again by `lib/app_tree.lua` on each request):
+- **The gateway's own monad** (`NETGET_MONAD_NAME`, default `netget`). It is written into the generated configuration,
+  so it needs no file.
+- **The entries of the monad catalog** (`runtime/monad-catalog.json`). It is written only with the signed capability
+  `gateway:control:apps-catalog-upsert`.
+
+A live announcement in the registry (`apps.json`, any local process's heartbeat) reserves nothing: being registered is
+not being authorized. A name nobody reserves goes to the tree first; only when the tree says it is not one of its apps
+does the registry answer it.
+
+The rule is applied before any mode (`dist`, dev) and only on the admin block. `<handle>.<root>/apps/<name>` is always
+the tree's, even for the gateway's own name. `/sites/<name>` has no doors.
+
+`apps-doors-openresty.test.ts` checks every row with the API up and down, after an nginx restart, and with the catalog
+unreadable. Three bugs planted in a copy are each caught: the door check removed, unknown reservations treated as free,
+an announcement reserving.
+
+**Containment.** Below the sites folder nothing is ever a symlink that is followed:
+
+- not an owner's folder;
+- not an app's;
+- not a release;
+- not a file inside a release, even one that points back inside it.
+
+The decision checks it with `physicallyBelow` and `fileInRelease`, where `realpath` must equal the logical path. nginx
+checks it again when it opens the file (`disable_symlinks on from=<real sites folder>` on the internal location). So a
+folder swapped after the decision is not followed either. `apps-sites-symlinks-openresty.test.ts` proves nginx's
+check on its own: there the API answers `file` for everything, and without the directive nginx did serve a file from
+outside.
+
+The sites folder itself is the operator's and is trusted as it is: on macOS it sits under `/var -> /private/var`.
+
+`dev-env app publish` writes each release whole and read-only:
+- staging, then one rename;
+- files `0444`, folders `0555`;
+- the id names its content, so a release already on disk with different content is an error;
+- a source with a symlink is refused.
+
+Read-only is not immutable. The owner of the files and the system's administrator can still change them, and so can
+any process running as either. What it buys: nothing writes into a published release by accident, and a release is
+complete when it appears (one rename).
+
+The Node front (dev-env) has no `openat`-style open: between its check and its read, only read-only publishing protects
+it. It is a development front, not the gateway.
+
+**Laws.** Each one is checked on 400 random worlds and 16 000 random requests in `npm test`, from a fixed seed.
+
+| Law | Statement |
+|---|---|
+| L1 | the implementation is the model: `V_h = U_h ∪ I_r|(N∖C_h)` and `V_∅ = valid(T_r)` |
+| L2 | `n ∈ C_h ⇒ V_h(n)` is not inherited (the user wins) |
+| L3 | `COVERED_BY_USER = dom I_r ∩ C_h` |
+| L4 | `V_h ⊆ U_h ∪ I_r` (nothing leaks down) |
+| L5 | `T_h = ∅` or all `null` `⇒ V_h = I_r` (`null` is the identity) |
+| L6 | `V_h` does not depend on `T_k` for `k ≠ h`, and `V_∅` does not depend on any `T_h` (non-interference) |
+| L7 | changing `T_h` at `n` changes `V_h` at `n` only (locality) |
+| L8 | a user's `inherit` changes nothing (depth one, no transitive inheritance); L8b: no app a user serves carries it |
+| L9 | key order does not matter (determinism) |
+| L10 | a process app `∈ U_h ⇔ Ap(n) = (h.r, hash T_h(n))` (an approval binds an owner and a configuration) |
+| D1 | `δ` is total: exactly one of the five answers |
+| D2 | `δ(h:p) = δ(h)`, `δ(H.) = δ(h)` (the port is transport; case and the trailing dot do not matter) |
+| D3 | `m ∉ {GET, HEAD} ⇒ fallback` |
+| D4 | `file ⇒` inside the release of `V(n)`, never outside sites (containment, symlinks included) |
+| D5 | `file ∨ redirect ⇒ n ∈ dom V` |
+| D6 | `redirect ℓ ⇒ ℓ = path + "/" + query`, and `δ(ℓ)` answers the same app (one step to the fixpoint) |
+| D7 | `fallback` on a GET of an app path `⇒ n ∉ dom V` or `V(n)` is a process |
+| D8 | `RELEASE_NOT_ON_THIS_MACHINE ⇒ n ∈ dom V` and its release is not on disk |
+| D9 | the tree unreadable `⇒` every app path of the root is `unavailable`, never `fallback` or a file |
+
+The model's validation of a record and its approval hash are written from this doc, not imported from the code. The
+test first holds them equal on 20 000 generated records, and the hash on fixed vectors computed outside Node (`shasum`).
+So a bug shared by the code and the model's rules does not hide.
+
+**Are the laws worth anything?** `npm run test:apps:mutations` plants 16 real bugs, one at a time. It runs
+`app-algebra` and `app-resolve` on a copy of the sources in a temp dir, so the checkout is never edited.
+
+The baseline must pass first. Each result is classified:
+
+| Class | Meaning | Counts as caught? |
+|---|---|---|
+| `LAW` | a named law failed | yes |
+| `ASSERTION` | another assertion of the tests failed | yes |
+| `COMPILE` | the mutant does not load | no |
+| `ENV` | a crash or a timeout | no |
+| `MISSED` | the tests pass with the bug in place | no |
+
+An anchor that is not found is `INVALID`, never a detection.
+
+The 16 bugs:
+
+- an invalid claim that no longer covers;
+- inheriting without the flag;
+- a user's flag passed down;
+- an approval with no owner check;
+- an approval with no hash check;
+- node apps on the root host;
+- symlinks followed;
+- POST served as a file;
+- the port kept;
+- a `//` redirect;
+- a release id with `..`;
+- a non-boolean `inherit`;
+- a hash that binds the release;
+- an unreadable tree as `fallback`;
+- a symlinked release folder;
+- an inner symlink.
+
+All 16 are caught. How the laws got there:
+
+- **First run:** 7 of 10 caught. Three laws were too weak: D2 stripped the port with the very function it checked, D6
+  only said "not a redirect", and L8 could not see a flag that does nothing.
+- **After the runner learned to classify:** it found a stale anchor (now `INVALID`, before it would have counted as
+  caught).
+- **One generator gap:** no release like `a..b` was ever generated.
+
+Catching 16 planted bugs shows the tests can see those bugs. It does not show there are no others.
+
+**Measurements** (`npm run test:apps:bench`; Apple M2, node 24, 2026-12-16):
+
+- **Laws.** Five seeds of 2000 worlds each (80 000 decisions per seed) pass, about 2 s per seed.
+- **The decision in memory:**
+  - `δ` on a file takes about 50–60 µs (p50). That is mostly the filesystem checks: `realpath`, `index.html`.
+  - A refusal takes about 3 µs; a bad address about 0.3 µs.
+- **The view.** `V_h` is linear in the number of apps: about 6 µs at 10, 0.67 ms at 1 000, 8.7 ms at 10 000 (p50).
+- **End to end**, the shared table over loopback, with no keep-alive:
+
+  | Path | p50 | p95 |
+  |---|---|---|
+  | Node front (the dev-env) | 0.24 ms | 0.43 ms |
+  | nginx → lua → gateway API → monad | 0.58 ms | 1.16 ms |
+  | nginx on a path that never asks | 0.12 ms | — |
+
+  The cost an app path adds through nginx is therefore about 0.45 ms. Most of it is the subrequest and the user
+  branch, which is read from the monad on every request (the root's view is cached for 2 s; a user's is not).
+
+**What it is not.**
+
+- It is not NRP's `@`. `namespace @ surface` states where a namespace is looked at (NRP, Surface-and-Overlay); it does not
+  merge records.
+- It is not NRP's `+` either, which unites namespaces, not records with a priority.
+
+The model uses NRP's rule 1 (the port is transport, meaning lives in the namespace) and its names (`<handle>.<root>`, a
+path in the tree). Its operator `▷` (claims shadow) is its own. It is not part of the NRP spec.
+
+### Code map (one decision, two fronts)
+
+| Piece | Where | What it does |
+|---|---|---|
+| Address | `src/runtime/appAddress.ts` `resolveAppAddress` | host + path -> root, user, app name, rest; refusals with a reason |
+| DNS label | `src/runtime/appTree.ts` `DNS_LABEL` / `isDnsLabel` | the one rule for a user's handle (address, owners, the panel's list) |
+| What a host sees | `appTree.ts` `viewAt` -> `readAppTree` / `readUserApps` | root host: the root's own apps; `<handle>.<root>`: own + inherited |
+| Release folder | `appTree.ts` `releaseFolder` / `ownerSitesDir` | `<sites>/<name>/<release>` (root) or `<sites>/@<owner>/<name>/<release>` |
+| Tree keys | `src/runtime/treeKeys.ts` | escaping (`x.y` -> `x__DOT__y`); pure, so the model and the resolver import without starting a runtime |
+| Doors (admin block) | `src/runtime/appDoors.ts` `readDoorReservations`; `lib/app_tree.lua` `door_or_tree` | which `/apps/<name>` on `localhost` belong to a door |
+| Containment | `appTree.ts` `physicallyBelow`, `releaseState`; `appResolve.ts` `fileInRelease`; nginx `disable_symlinks` | no symlink followed below sites |
+| Decision | `src/runtime/appResolve.ts` `decideAppRequest` | `file` / `redirect` / `refused` / `fallback` / `unavailable` |
+| Answer | `appResolve.ts` `appAnswer`, `refusalText`, `contentTypeFor` | status, headers (`X-NetGet-App`), refusal words |
+| Node front | `appResolve.ts` `serveAppRequest` | decide + answer, for `all.this/dev-env` and the tests |
+| nginx front | `lua/lib/app_tree.lua` -> `GET /__netget/app-resolve` (`localNetget.js`) | the same decision; nginx serves the file |
+| Panel | `GET /apps-users` (`describeUserApps`), `UserApps.jsx`, `treeAppsState.js` | users, own apps, inherited, not served and why |
+
+Not-served reasons are declared once (`TREE_NOT_SERVED_REASONS`, `USER_NOT_SERVED_REASONS` in `appTree.ts`); the panel's
+words for them (`NOT_SERVED_REASONS`) are held equal to that list by a test.
+
+### Tests
+
+One fixture (`tests/helpers/appTreeFixture.ts`): a root, five users (an own app that covers the root's, a removed
+record, an invalid record, an approved and an unapproved process app, a user with nothing), releases on disk with a
+marker per app, and a symlink that leads out of a release. One table, `APP_PATH_CASES` (30 requests and what each must
+get), is held against every path that answers an app:
+
+| Test | Holds the table against | Plus |
+|---|---|---|
+| `app-resolve.test.ts` | `decideAppRequest` (kind, reason, location, file) and a Node front running `serveAppRequest` (dev-env's path) | `viewAt`, `fileInRelease`, `appAnswer`'s own checks, the root view read once, `isDnsLabel`, an unreadable tree is a 502 |
+| `apps-by-path-openresty.test.ts` | a disposable OpenResty with the generated config and `app_tree.lua` | internal locations closed, `/sites/<name>` 404 on the admin block, the API down |
+| `apps-users-route.test.ts` | -- (the panel) | `/apps-users` on the same fixture, directory asked of the root only, 502 never an empty list, reasons and words equal |
+| `app-address.test.ts`, `user-apps.test.ts`, `app-tree.test.ts` | -- | the grammar, inheritance/approval rules, per-owner folders |
+| `app-algebra.test.ts` | the laws ("The algebra") on 400 random worlds, against an independent set model | `test:apps:mutations` (16 planted bugs, on a copy), `test:apps:bench` (measurements) |
+| `apps-doors-openresty.test.ts` | -- (nginx, admin block) | doors vs the tree with the API up and down, an nginx restart, unknown reservations, conflicts |
+| `apps-sites-symlinks-openresty.test.ts` | -- (nginx alone) | nginx follows no symlink below sites even when the decision says `file` |
+
+So a case added to the table is checked in the decision, in the dev-env and in nginx at once; a difference between the
+two fronts fails a test. Everything runs on disposable infra (temp dirs, loopback ports, a stand-in monad).
+
 ### Open
 
+* `/sites/<name>` and `/apps/<name>` resolve the same app today (the decision uses the name, not the kind): whether
+  `sites` should be a separate space is not decided, so no test fixes either answer.
 * One approval per app name per root: two users cannot both have an approved process app of the same name.
+* What an approval binds: `appConfigHash` commits to the entry kind only (`{"entry": ...}`). It approves "a server for this
+  user", not a configuration, not files, not a version. A release id names content only where the publisher computes
+  it so (dev-env does); the gateway does not check a release's content against its id. What a grant covers (owner,
+  app, executor, capabilities) and which changes need a new approval is not decided.
+* A process app the tree approved for a user is reached, after `fallback`, by its global name in the registry of
+  processes, not by its owner: the registry does not know owners.
+* Browser origin (blocks activation with apps that are not fully trusted). Paths do not separate origins, and the panel
+  keeps its admin session in `localStorage` on `localhost`. So an app served at `localhost/apps/<name>/` can read it,
+  and an inherited app runs in its user's origin. Not decided: a separate origin for apps (a port is part of the
+  origin), an opaque sandbox profile, and moving the session out of `localStorage`.
+* "Disable for me" (keeps covering the root's app, serves nothing) is not the same as removing one's own record
+  (`null`, the root's app shows again). Only removal exists today.
+* The behaviour this round changed: with the gateway's API down, `localhost/apps/<name>` answers 503 unless a door of
+  this installation reserves the name. A process that is only announced, not in the catalog, is no longer reached by
+  name while the API is down. On the machine address (`127.0.0.1`) the tree never governs, and the registry keeps
+  answering without asking.
+* The catalog has no owner per entry: a door reserves its name for the whole admin block. Whether a reservation should
+  name what it is for (a monad, an app's server) is not decided.
+* Not measured: concurrency, a slow or failing monad under load, a change of the tree during a read. The latency
+  numbers above are serial, on loopback.
+* Not shipped: the npm package (`files` in package.json) does not include `src/htmls/Netget-REACT/` (the backend that
+  answers `/__netget/app-resolve`) nor `src/gateway/` (`exports["./gateway"]` points at a file that is not packed).
+  Releases built from the checkout are the only installation path today.
 * Where the root declares what is inherited, and in what shape.
 * How the version a fork came from is recorded.

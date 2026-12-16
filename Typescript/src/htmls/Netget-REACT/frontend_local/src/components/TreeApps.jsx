@@ -37,6 +37,9 @@ export default function TreeApps({ endpoint = '/apps-tree', pollMs = 10000 }) {
         release, and the domains that point at it.
       </Typography>
       {error && <Alert severity="error">Could not read the apps from the tree: {error}</Alert>}
+      {data?.doors && data.doors.known === false && (
+        <Alert severity="warning">The doors of this gateway are unknown ({data.doors.why}): on localhost, /apps/&lt;name&gt; answers 503 until they can be read.</Alert>
+      )}
       {!error && data && apps.length === 0 && notServed.length === 0 && (
         <Typography variant="body2" color="text.secondary">No apps declared yet.</Typography>
       )}

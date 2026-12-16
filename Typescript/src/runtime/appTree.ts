@@ -15,7 +15,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { escapeDomainKey, unescapeDomainKey, type TreeReader } from './domainTree.js';
+import { escapeTreeKey, unescapeTreeKey, type TreeReader } from './treeKeys.js';
 
 export const APP_ENTRIES = ['static', 'dist', 'vite', 'server'] as const;
 export type AppEntry = (typeof APP_ENTRIES)[number];
@@ -36,16 +36,20 @@ export interface TreeApp {
   source: 'root' | 'node';
   owner: string;
 }
+/** Every reason a name the tree declares is not served. The panel has words for each (treeAppsState.js); a test holds them equal. */
+export const TREE_NOT_SERVED_REASONS = ['NOT_DECLARED', 'CONFIG_CHANGED', 'INVALID_RECORD', 'ROOT_DECLARES_IT', 'REMOVED'] as const;
+export const USER_NOT_SERVED_REASONS = [...TREE_NOT_SERVED_REASONS, 'NEEDS_ROOT_APPROVAL', 'COVERED_BY_USER'] as const;
+
 export interface TreeAppNotServed {
   name: string;
   owner?: string;
-  reason: 'NOT_DECLARED' | 'CONFIG_CHANGED' | 'INVALID_RECORD' | 'ROOT_DECLARES_IT' | 'REMOVED';
+  reason: (typeof TREE_NOT_SERVED_REASONS)[number];
   detail?: string;
 }
 export interface AppTreeView { served: TreeApp[]; notServed: TreeAppNotServed[] }
 
-export const escapeAppKey = escapeDomainKey;
-export const unescapeAppKey = unescapeDomainKey;
+export const escapeAppKey = escapeTreeKey;
+export const unescapeAppKey = unescapeTreeKey;
 
 /** What an approval binds: the entry kind only (see the header). */
 export function appConfigHash(record: { entry?: unknown }): string {
@@ -137,7 +141,7 @@ export interface UserApp {
 export interface UserAppNotServed {
   name: string;
   owner: string;
-  reason: TreeAppNotServed['reason'] | 'NEEDS_ROOT_APPROVAL' | 'COVERED_BY_USER';
+  reason: (typeof USER_NOT_SERVED_REASONS)[number];
   detail?: string;
 }
 export interface UserAppView { owner: string; served: UserApp[]; notServed: UserAppNotServed[] }
@@ -179,6 +183,24 @@ export async function readUserApps(root: string, handle: string, read: TreeReade
   return { owner, served: [...served.values()].sort((a, b) => a.name.localeCompare(b.name)), notServed };
 }
 
+/** One DNS label, the shape cleaker uses for a namespace label (src/namespace/expression.ts). A user's handle is one. */
+const LABEL = '[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?';
+export const DNS_LABEL = new RegExp(`^${LABEL}$`);
+export function isDnsLabel(value: string): boolean { return DNS_LABEL.test(String(value ?? '')); }
+
+/**
+ * The apps a host sees, from the root's view: the root's own host sees only the root's own apps (never a node app,
+ * which answers on its domains), `<handle>.<root>` sees readUserApps. One rule for every caller (appResolve, the panel).
+ */
+export async function viewAt(root: string, handle: string | null, read: TreeReader, rootView: AppTreeView)
+  : Promise<{ served: Array<TreeApp | UserApp>; notServed: Array<TreeAppNotServed | UserAppNotServed> }> {
+  if (handle !== null) return readUserApps(root, handle, read, rootView);
+  return {
+    served: rootView.served.filter((a) => a.source === 'root'),
+    notServed: rootView.notServed.filter((n) => n.owner === root),
+  };
+}
+
 /** Where this machine keeps the releases of file apps: NETGET_SITES_DIR, else <dataDir>/sites. */
 export function sitesDir(dataDir: string): string {
   return path.resolve(String(process.env.NETGET_SITES_DIR || '').trim() || path.join(dataDir, 'sites'));
@@ -194,7 +216,7 @@ export function sitesDir(dataDir: string): string {
  * owner's folder never collides with an app's. One record has one folder, whoever looks at it: a node app read through
  * the root's domains and the same app read as the user's own resolve to the same place.
  */
-const OWNER = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$/;
+const OWNER = new RegExp(`^${LABEL}(\\.${LABEL})+$`);
 export function ownerSitesDir(owner: string | null, sites: string): string | null {
   const base = path.resolve(sites);
   if (owner === null) return base;
@@ -206,18 +228,46 @@ export function ownerSitesDir(owner: string | null, sites: string): string | nul
 type ReleaseOf = { name: string; entry: AppEntry; release?: string; source: 'root' | 'node' | 'user' | 'inherited'; owner: string };
 
 /**
+ * True when `target` is physically where its logical path says, below `sites`: no component between the sites folder
+ * and `target` is a symlink (realpath(target) = realpath(sites) + the logical relative path). The sites folder itself is
+ * the operator's and is trusted as it is; everything below it is what publishers write, and it is never followed.
+ */
+export function physicallyBelow(sites: string, target: string): boolean {
+  const base = path.resolve(sites);
+  const logical = path.resolve(target);
+  if (logical !== base && !logical.startsWith(base + path.sep)) return false;
+  try {
+    return fs.realpathSync(logical) === path.join(fs.realpathSync(base), path.relative(base, logical));
+  } catch {
+    return false;
+  }
+}
+
+/**
  * The folder a file app's live release is served from, if this machine has it, with an index.html. A release the tree
- * names but this machine does not have is null, never another release.
+ * names but this machine does not have is null, never another release. The folder must physically be the owner's: no
+ * symlink anywhere from the sites folder down (`@owner`, the app, the release), so a release cannot point at another
+ * owner's files or outside the store.
  */
 export function releaseFolder(app: ReleaseOf, sites: string): string | null {
-  if (!FILE_ENTRIES.includes(app.entry) || !app.release) return null;
-  if (!APP_NAME.test(app.name) || !RELEASE.test(app.release) || app.release.includes('..')) return null;
+  const state = releaseState(app, sites);
+  return state.kind === 'here' ? state.folder : null;
+}
+
+/** Where a file app's release stands on this machine: here (a real folder of its owner), missing, or present but not
+ *  contained (a symlink somewhere from the sites folder down: refused, never followed). */
+export function releaseState(app: ReleaseOf, sites: string):
+  { kind: 'here'; folder: string } | { kind: 'missing' } | { kind: 'not-contained' } {
+  if (!FILE_ENTRIES.includes(app.entry) || !app.release) return { kind: 'missing' };
+  if (!APP_NAME.test(app.name) || !RELEASE.test(app.release) || app.release.includes('..')) return { kind: 'missing' };
   const rootOwned = app.source === 'root' || app.source === 'inherited';
   const base = ownerSitesDir(rootOwned ? null : app.owner, sites);
-  if (base === null) return null;
+  if (base === null) return { kind: 'missing' };
   const folder = path.join(base, app.name, app.release);
-  if (path.dirname(path.dirname(folder)) !== base) return null;
-  return fs.existsSync(path.join(folder, 'index.html')) ? folder : null;
+  if (path.dirname(path.dirname(folder)) !== base) return { kind: 'missing' };
+  const index = path.join(folder, 'index.html');
+  if (!fs.existsSync(index)) return { kind: 'missing' };
+  return physicallyBelow(sites, index) ? { kind: 'here', folder } : { kind: 'not-contained' };
 }
 
 /** One user's row in the panel's "Apps by user" view: what the user has of its own, what it inherits, what is not served. */

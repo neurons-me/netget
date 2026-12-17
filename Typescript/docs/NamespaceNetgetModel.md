@@ -26,7 +26,7 @@ cleaker.me                     ← the root; its owner holds the root key
 │   │   ├── logs
 │   │   └── hosts
 │   └── … (the rest of suign)
-└── @jabellae
+└── @lucia
     └── netget
         ├── domains
         ├── apps
@@ -63,7 +63,7 @@ fresh install seeds them once. They are never a file written next to the tree. T
 other entry, with a signed write.
 
 Every other domain is added later, by the person it belongs to, under their own node, and is not part of the init.
-For example, `elbuentono.com` goes under `@jabellae.netget.domains`.
+For example, `elbuentono.com` goes under `@lucia.netget.domains`.
 
 The root's `netget` holds whatever else is about the gateway of the namespace (`netget.domains`, `netget.apps`,
 `netget.port`, `netget.main.server.name`, …). Credentials that belong to the namespace, not to a person, are kept apart in
@@ -128,7 +128,7 @@ The public `identityHash` is not authority either. That is the same principle. T
 
 The server still needs a key that lives **on the server**, to work alone around the clock: it answers requests, renews certificates, writes routes, signs its messages to the mesh.
 
-Today the two keys already exist, and they are not bound to each other. Gateway authority is the key of the anchored identity's claim (for example jabellae's), which comes from that person's 12 words, not from the VM's `SEED`. Where that key is held today was not checked. So the remaining work in section 9, step 3, is likely smaller than it first looked: what is missing is the hosting signature that binds the server key to the owner, not a move of "the owner key off the VM" as if that key were the `SEED`.
+Today the two keys already exist, and they are not bound to each other. Gateway authority is the key of the anchored identity's claim (for example lucia's), which comes from that person's 12 words, not from the VM's `SEED`. Where that key is held today was not checked. So the remaining work in section 9, step 3, is likely smaller than it first looked: what is missing is the hosting signature that binds the server key to the owner, not a move of "the owner key off the VM" as if that key were the `SEED`.
 
 - **Server key: already random, already on the machine.** In `modules/monad/Typescript/src/http/selfMapping.ts`, `ensureCleakerIdentityConfig` generates an Ed25519 keypair per monad (`crypto.generateKeyPairSync("ed25519")`) and persists it to `self.keys.json` (`chmod 0600`). The comment in that function says it is never derived from `SEED` / `NAMESPACE_SEED`, so as not to mix "authority over the namespace" with "identity of this process." (An older `deriveEd25519KeyPairFromSeed` is still in the file and has no callers in `src/`.)
 - **Owner key: the key of the anchored claim**, from the owner's 12 words, never from the public seed. The target is that it lives in the owner's `.me`, off the VM. The monad's `SEED` (the kernel root, `new ME(seed)`; `getKernel()` reads `process.env.SEED` or `ME_SEED` once) may be the namespace name: that is fine as the public axis, and it opens nothing secret. A `prove()` signature from that seed must not be accepted as owner authority.
@@ -147,7 +147,7 @@ Plus **one signature** from the owner key: "this server key serves me." The serv
 
 This is the same split already used for domains: the registrar account for `cleaker.me` is the owner's and is not on the server; the SSL certificate's private key sits in nginx, on the VM. If the VM is compromised, the certificate is revoked and reissued; the domain is not lost. Nobody would say the domain and the certificate are the same thing, even though both "are `cleaker.me`". These two keys are that, applied to the namespace.
 
-The problem to close is not that the namespace seed is guessable — it can be the public name. The problem is any authority derived from it. If the owner key is off the VM, stealing the VM yields only the server key; the owner withdraws that server key, stands up another, and remains the owner. The public name stays what it is. Where the anchored claim key (jabellae's) is held today was not checked.
+The problem to close is not that the namespace seed is guessable — it can be the public name. The problem is any authority derived from it. If the owner key is off the VM, stealing the VM yields only the server key; the owner withdraws that server key, stands up another, and remains the owner. The public name stays what it is. Where the anchored claim key (lucia's) is held today was not checked.
 
 ### The hosting signature is already designed
 
@@ -225,7 +225,7 @@ Each phase is tested on disposable infrastructure. Any phase that touches produc
 
 1. **Phase 0 — done.** The UI is on `main` and applied on the VM (build `D4-FoTtX`): the .GUI (five commits without Facebook) and netget `c13be4e` + `f04947d`.
 2. **Agree this document** as the model, before further code.
-3. **Owner authority and monad identity.** The server key already exists; this step does not create it. The public seed stays the axis (it can be the name; it opens nothing secret). Today's gateway authority is already the key of the anchored identity's claim (for example jabellae's), from their 12 words, not the VM's `SEED` — so this step is likely smaller than it first looked (section 4). What remains is to put the first hosting signature in place (already designed in Surface-Identity-Claims.md) and to confirm where that claim key is held (not checked). This still needs its own plan and Sui's approval, before step 4. Existing handle claims on the VM must stay valid (`reRootNamespaceClaims` in `claim/records.ts` already re-issues claims under a new root, and the plan has to use or match something of that kind). Custody of declared secrets (`keys.namespace`) remains open (section 11): `.me` never writes `_()` values to disk, so each start someone must supply that secret.
+3. **Owner authority and monad identity.** The server key already exists; this step does not create it. The public seed stays the axis (it can be the name; it opens nothing secret). Today's gateway authority is already the key of the anchored identity's claim (for example lucia's), from their 12 words, not the VM's `SEED` — so this step is likely smaller than it first looked (section 4). What remains is to put the first hosting signature in place (already designed in Surface-Identity-Claims.md) and to confirm where that claim key is held (not checked). This still needs its own plan and Sui's approval, before step 4. Existing handle claims on the VM must stay valid (`reRootNamespaceClaims` in `claim/records.ts` already re-issues claims under a new root, and the plan has to use or match something of that kind). Custody of declared secrets (`keys.namespace`) remains open (section 11): `.me` never writes `_()` values to disk, so each start someone must supply that secret.
 4. **Authority from the tree.** `daemon.gateways` and `netget.owner.*` cease to be the source. `gateway:admin` means "owns the node at this pointer". `gateway-claims.json` is only a cache for Lua.
 5. **Move the rest of the gateway into the tree, per node.** Domains (`users.<owner>.domains` → `@<owner>.netget.domains`; migrate the VM's old sqlite; add `direct` / `mesh`; generate `domain-map.json` from the tree), then apps, then logs.
 6. **Entries per node.** `suign.cleaker.me` lands at `@suign`. Each node has its `/netget`. `netget.site` remains a pointer to `cleaker.me/netget`.

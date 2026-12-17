@@ -18,7 +18,7 @@ The namespace `suign.cleaker.me` is the same regardless of which machine the mon
 ## Placement resolution
 
 ```
-user intent: read jabellae.cleaker.me/photos/iphone
+user intent: read lucia.cleaker.me/photos/iphone
 NRP:         choose the best monad route internally
 NetGet:      resolve that monad route to a current endpoint
 ```
@@ -49,7 +49,7 @@ netget://vm-prod/api         → https://vm.example.com/_monads/api
 When an operator needs to override which monad handles a path:
 
 ```
-me://jabellae.cleaker.me[monadlisa]/photos/iphone
+me://lucia.cleaker.me[monadlisa]/photos/iphone
 ```
 
 The `[monadlisa]` selector targets a specific monad by name. It changes execution only — the namespace and path meaning are unchanged. NetGet resolves `monadlisa`'s current endpoint and forwards the request there.

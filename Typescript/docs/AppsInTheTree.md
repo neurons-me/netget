@@ -68,7 +68,7 @@ Agreed in conversation with the owner; recorded to be reviewed, not a contract y
 | Address | What it is |
 | --- | --- |
 | `localhost` | the machine's own namespace: the host seen as a root |
-| `sui.localhost` | the user `sui`, a branch of `localhost` (same shape as `jabellae.cleaker.me`) |
+| `sui.localhost` | the user `sui`, a branch of `localhost` (same shape as `lucia.cleaker.me`) |
 | `localhost/apps/<name>`, `localhost/sites/<name>` | the root's apps and sites (the host owner's) |
 | `sui.localhost/apps/<name>` | `sui`'s own apps |
 | `sui.localhost/` | `sui`'s own page or static site |

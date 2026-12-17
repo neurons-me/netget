@@ -54,7 +54,7 @@ gaps" below before building a second app on this pattern.
 
 The first instinct was to give each app its own DNS-shaped identity —
 `fulltrailer.<machine-hostname>` — matching how personal namespaces already
-work (`jabellae.<machine-hostname>`). Two problems, found by actually
+work (`lucia.<machine-hostname>`). Two problems, found by actually
 building it:
 
 1. It needs an explicit `/etc/hosts` entry per app (netget already does this
@@ -67,12 +67,12 @@ building it:
    already-existing namespace** —
 
    ```
-   me://jabellae.cleaker.me[monadlisa]/profile
-   me://jabellae.cleaker.me[monadluis]/profile
+   me://lucia.cleaker.me[monadlisa]/profile
+   me://lucia.cleaker.me[monadluis]/profile
    ```
 
-   `monadlisa`/`monadluis` are two of jabellae's *devices*, both answering
-   for the *same* namespace `jabellae.cleaker.me`. There is no NRP construct
+   `monadlisa`/`monadluis` are two of lucia's *devices*, both answering
+   for the *same* namespace `lucia.cleaker.me`. There is no NRP construct
    for "address a different app without giving it its own namespace" — the
    selector doesn't substitute for the subdomain, it operates one level
    inside it.

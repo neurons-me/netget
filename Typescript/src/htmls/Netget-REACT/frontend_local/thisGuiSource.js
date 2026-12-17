@@ -54,9 +54,13 @@ export function thisGuiSourceAliases(allThisRoot) {
   // GUI's own source is written against cleaker's source and .me's build (GUI vite.config.js, monorepo aliases).
   const cleaker = path.join(allThisRoot, 'modules/cleaker/Typescript/src/index.ts');
   const me = path.join(allThisRoot, 'me/Typescript/dist/me.es.js');
+  // this.wallet/eth: packages/wallet beside GUI when it is there, else GUI's own stub (GUI vite.config.js, the same rule)
+  const walletEth = path.join(allThisRoot, 'packages/wallet/wallet.npm/src/types/eth/index.js');
+  const walletStub = path.join(src, 'gui/All.This/Cleaker/Wallet/thisWallet.stub.ts');
   const kernel = [
     ...(fs.existsSync(cleaker) ? [{ find: /^cleaker$/, replacement: cleaker }] : []),
     ...(fs.existsSync(me) ? [{ find: /^this\.me$/, replacement: me }] : []),
+    { find: /^this\.wallet\/eth$/, replacement: fs.existsSync(walletEth) ? walletEth : walletStub },
   ];
 
   // `@/...` is GUI's own private shorthand: resolved only for files inside GUI, so an `@/` import anywhere else

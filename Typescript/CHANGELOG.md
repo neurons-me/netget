@@ -1,5 +1,24 @@
 # Changelog
 
+## 2.8.0
+
+Requires this.me ^5.2.0, monad.ai ^3.1.0 and this.gui ^4.7.0.
+
+### Local claim
+
+- `<username>.localhost` is claimed with a `me-proof/2` proof from the QR.me on `127.0.0.1`; `GET /connect/check-auth`
+  and `GET /connect/local-runtimes` (owner or `gateway:control:runtimes-read`) verify with the this.me codec.
+
+### Removed
+
+- SQLite is gone: `--from-sqlite`, `netget migrate-legacy-domains` and the `lsqlite3` install step are removed;
+  domains live in the `.me` tree (`netget domains-migrate` moves legacy records).
+- `GET /surfaces`, `/domain-target`, the retired `gui/` front end, the static `netget_app.conf` and `local_apps.lua`.
+
+### Fixed
+
+- `netget ssl` no longer blanks the Let's Encrypt certificate paths after issuing them.
+
 ## 2.7.8
 
 ### Security

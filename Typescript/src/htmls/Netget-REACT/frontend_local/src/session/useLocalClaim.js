@@ -1,7 +1,8 @@
 // useLocalClaim.js -- the QR.me's claim and standing on the machine's own door (127.0.0.1), driving gatewayConnect.js.
 // This page is the door of its root (localhost), so an identity under that root (`suign.localhost`) signs in HERE: the
 // card's Username + Secret, the .me derived in the page, nothing stored (identityConnect signHere). Every step after that
-// is signed by the page itself (this.gui createPageSigner: a key derived from that .me, in its keychain), no window.
+// is signed by the page itself (this.gui createPageSigner), no window: with the key this browser already holds for that
+// .me in its keychain (unlocked here with its passphrase), or, while the keychain is empty, a key derived from the .me.
 // The identity agent's window (identityAgentUrl) is for an identity from elsewhere, not this root's own.
 //
 //   no owner yet -> sign in on the card -> install code (netget claim printed it) -> prepareClaim (network only)
@@ -9,7 +10,7 @@
 //   an owner     -> sign in on the card -> askStanding (page)
 // Then, only for the owner (or the explicit runtimes grant): root/ (LocalRootPanel.jsx).
 import { createElement, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { createPageSigner, requestOperation } from 'this.gui/react';
+import { browserLocalKeys, createPageSigner, requestOperation } from 'this.gui/react';
 import {
   askLocalRuntimes, askStanding, claimRoot, commitClaim, connectStep, doorLine, explainClaimError, localClaimNamespace,
   mayReadRuntimes, prepareClaim, usersUnderRoot,
@@ -51,7 +52,10 @@ export function useLocalClaim({ entry, enabled, transportOrigin, env = {} }) {
   const [pageSession, setPageSession] = useState(null);
   const pageSessionRef = useRef(null);
   pageSessionRef.current = pageSession;
-  const pageSigner = useMemo(() => (pageSession ? createPageSigner({ session: pageSession, origin }) : null), [pageSession, origin]);
+  const pageSigner = useMemo(() => (pageSession ? createPageSigner({ session: pageSession, origin, localKeys: browserLocalKeys }) : null), [pageSession, origin]);
+  // KEY_LOCKED: the key this browser holds for the .me waits for its passphrase (the one set on the Keys page).
+  const [locked, setLocked] = useState(null); // { keyId, label } | null
+  const [passphrase, setPassphrase] = useState('');
   const steps = useMemo(() => (pageSigner ? { ...transports, agent: (op) => pageSigner.agent(op) } : transports), [transports, pageSigner]);
   const signing = pageSigner ? 'page' : config.agentUrl ? 'agent' : null;
 
@@ -95,7 +99,10 @@ export function useLocalClaim({ entry, enabled, transportOrigin, env = {} }) {
     setBusy(true); setError(null); setProgress(label);
     let pending;
     try { pending = start(); } catch (e) { pending = Promise.reject(e); }
-    Promise.resolve(pending).then(done, (e) => setError(say(e))).finally(() => { setBusy(false); setProgress(null); });
+    Promise.resolve(pending).then(done, (e) => {
+      if (e && e.reason === 'KEY_LOCKED') { setLocked(e.key || { keyId: '', label: '' }); setError(null); return; }
+      setError(say(e));
+    }).finally(() => { setBusy(false); setProgress(null); });
   }, []);
 
   const checkStanding = useCallback((who) => {
@@ -112,6 +119,7 @@ export function useLocalClaim({ entry, enabled, transportOrigin, env = {} }) {
     }
     pageSessionRef.current = who ? session : null;
     setPageSession(who ? session : null);
+    setLocked(null); setPassphrase('');
     signerRef.current = who; setSigner(who);
     setPrepared(null); setStanding(null); setRuntimes(null);
     setError(session && !who ? 'This page signs only for identities under ' + root + '.' : null);
@@ -119,9 +127,18 @@ export function useLocalClaim({ entry, enabled, transportOrigin, env = {} }) {
 
   // With the page signing, the standing needs no click (no window to open): ask it once the identity is known.
   useEffect(() => {
-    if (!enabled || !pageSigner || !signer || step !== 'check-auth' || standing || busy || error) return;
+    if (!enabled || !pageSigner || !signer || step !== 'check-auth' || standing || busy || error || locked) return;
     checkStanding(signer);
-  }, [enabled, pageSigner, signer, step, standing, busy, error, checkStanding]);
+  }, [enabled, pageSigner, signer, step, standing, busy, error, locked, checkStanding]);
+
+  const unlockKey = useCallback(() => {
+    if (!pageSigner) return;
+    run('Unlocking your key…', () => pageSigner.unlock(passphrase), (ok) => {
+      setPassphrase('');
+      if (ok) { setLocked(null); setError(null); }
+      else setError('That passphrase does not open this key.');
+    });
+  }, [pageSigner, passphrase, run]);
 
   const identityConnect = useMemo(() => (enabled ? {
     busy,
@@ -170,6 +187,14 @@ export function useLocalClaim({ entry, enabled, transportOrigin, env = {} }) {
     const line = standing ? standing.line : signer ? doorLine(signer, typeof window !== 'undefined' ? window.location.host : '127.0.0.1') : null;
     let action = null;
     let children = null;
+    if (locked) {
+      const name = locked.label ? ' "' + locked.label + '"' : '';
+      children = createElement('div', { className: 'netget-local-claim-code' },
+        createElement('label', { htmlFor: 'netget-key-passphrase' }, 'Passphrase of your key' + name),
+        createElement('input', { id: 'netget-key-passphrase', type: 'password', value: passphrase, autoComplete: 'current-password', onChange: (e) => { setPassphrase(e.target.value); setError(null); }, onKeyDown: (e) => { if (e.key === 'Enter' && passphrase) unlockKey(); } }),
+        createElement('button', { type: 'button', onClick: unlockKey, disabled: busy || !passphrase }, 'Unlock'));
+      return { line, text: null, progress, error, action: null, children };
+    }
     if (step === 'claim' && !prepared && signer) {
       children = createElement('div', { className: 'netget-local-claim-code' },
         createElement('label', { htmlFor: 'netget-install-code' }, 'Install code (netget claim)'),
@@ -179,7 +204,7 @@ export function useLocalClaim({ entry, enabled, transportOrigin, env = {} }) {
     if (step === 'claim' && prepared) action = { label: 'Sign the claim', onClick: signClaim, disabled: busy };
     if (step === 'check-auth' && signer && !standing) action = { label: 'Check my standing', onClick: () => checkStanding(signer), disabled: busy };
     return { line, text: standing ? standing.text : null, progress, error, action, children };
-  }, [enabled, standing, signer, step, prepared, setupCode, busy, progress, error, prepare, signClaim, checkStanding]);
+  }, [enabled, standing, signer, step, prepared, setupCode, busy, progress, error, prepare, signClaim, checkStanding, locked, passphrase, unlockKey]);
 
   return {
     enabled, root, signer, step, busy, owner,

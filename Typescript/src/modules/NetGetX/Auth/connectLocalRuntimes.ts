@@ -36,6 +36,8 @@ export async function answerLocalRuntimes(input: {
   origin?: string | null;
   mainServerName?: string | null;
   claims: GatewayClaimsSnapshot | null;
+  /** This gateway's root, for claims recorded before v2 (connectCheckAuth.ts anchoredNamespaceOf). */
+  rootNamespace?: string | null;
   useNonce: (nonce: string, expiresAt: number) => boolean;
   now?: number;
   /** Test seams: the registry directory, the machine's hostname, the pid check. */

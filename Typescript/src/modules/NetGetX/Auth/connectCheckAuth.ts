@@ -43,6 +43,23 @@ export function canonicalQuery(rawQuery: string | null | undefined): string {
   return JSON.stringify(Array.from(new URLSearchParams(String(rawQuery || '')).entries()));
 }
 
+const LABEL = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+
+/**
+ * The namespace anchored for an identity at its claim. Claims written before v2 recorded only the username
+ * (`usernames[hash]`), not `namespaces[hash]`; a claim was always `<username>.<this gateway's root>` (the monad refuses
+ * any other), so for those the anchored namespace is that, read in another form. A recorded namespace always wins.
+ */
+export function anchoredNamespaceOf(claims: GatewayClaimsSnapshot | null, identityHash: string, rootNamespace?: string | null): string | null {
+  const c = claims as (GatewayClaimsSnapshot & { namespaces?: Record<string, string>; usernames?: Record<string, string> }) | null;
+  const recorded = c?.namespaces?.[identityHash];
+  if (typeof recorded === 'string' && recorded.trim()) return recorded.trim().toLowerCase();
+  const username = String(c?.usernames?.[identityHash] || '').trim().toLowerCase();
+  const root = String(rootNamespace || '').trim().toLowerCase().replace(/\.$/, '');
+  if (!username || !root || !LABEL.test(username)) return null;
+  return username + '.' + root;
+}
+
 export type CheckAuthAnswer =
   | { status: 200; body: { authenticated: true; proof: 'me-proof/2'; identityHash: string; namespace: string; isOwner: boolean; isAdmin: boolean; scopes: string[]; gatewayId: string } }
   | { status: 401 | 503; body: { authenticated: false; error: V2Refusal | 'ME_PROOF_REQUIRED' | 'ME_PROOF_INVALID' | 'NOT_THIS_DOOR' | 'GATEWAY_NOT_CLAIMED' } };
@@ -58,6 +75,8 @@ export async function answerCheckAuthV2(input: {
   origin?: string | null;
   mainServerName?: string | null;
   claims: GatewayClaimsSnapshot | null;
+  /** This gateway's root (getGatewayRootNamespace): for claims recorded before v2, see anchoredNamespaceOf. */
+  rootNamespace?: string | null;
   useNonce: (nonce: string, expiresAt: number) => boolean;
   now?: number;
 }): Promise<CheckAuthAnswer> {
@@ -78,7 +97,7 @@ export async function answerCheckAuthV2(input: {
     now: input.now,
     anchored: (identityHash) => ({
       publicKey: claims.pubkeys?.[identityHash] || null,
-      namespace: (claims as GatewayClaimsSnapshot & { namespaces?: Record<string, string> }).namespaces?.[identityHash] || null,
+      namespace: anchoredNamespaceOf(claims, identityHash, input.rootNamespace),
     }),
     useNonce: input.useNonce,
   });

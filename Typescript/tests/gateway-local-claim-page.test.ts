@@ -6,7 +6,12 @@
 //     suign.localhost's keychain by the root (the keychain's bootstrap path), and found again on a later sign-in;
 //   * netget accepts the page's claim (me-proof/2) and the monad binds the gateway to suign.localhost on it;
 //   * the page-signed GET /connect/check-auth answers owner, also from a NEW signer (a later sign-in, same .me);
-//   * a .me whose keychain already holds another key is refused in words (KEYCHAIN_HAS_OTHER_KEYS), nothing registered;
+//   * a .me whose keychain already holds another key, not held by this browser, is refused in words
+//     (KEYCHAIN_HAS_OTHER_KEYS), nothing registered;
+//   * the case of a gateway claimed before v2 (owner anchored with a keychain key this browser holds, no namespace recorded
+//     in the claim): the page signs with THAT key once unlocked with its passphrase (KEY_LOCKED before, a wrong passphrase
+//     opens nothing), and check-auth answers owner, reading the anchored namespace as <username>.<root>
+//     (connectCheckAuth.ts anchoredNamespaceOf); without the root it is refused as before;
 //   * the page signs only the operations the agent would (a call that is not admitted is refused before signing).
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
@@ -25,7 +30,7 @@ const { createSetupSession, verifySetupCode, issueClaimChallenge, commitSignedCl
 const { startNetgetMonad, getGatewayRootNamespace } = await import('../src/kernel/netgetMonadProcess.ts');
 const { GatewayClaimsManager, OWNER_CLAIM_SCOPES } = await import('../src/modules/NetGetX/Auth/GatewayClaimsManager.ts');
 const { buildGatewayIdentityResponse } = await import('../src/modules/NetGetX/Auth/gatewayIdentityResponse.ts');
-const { answerCheckAuthV2 } = await import('../src/modules/NetGetX/Auth/connectCheckAuth.ts');
+const { answerCheckAuthV2, anchoredNamespaceOf } = await import('../src/modules/NetGetX/Auth/connectCheckAuth.ts');
 const { createNonceBook } = await import('../src/modules/NetGetX/Auth/meProofV2.ts');
 const { deleteMonadProcess } = await import('monad.ai');
 // @ts-expect-error -- the workspace build of this.me, found upwards (see _meDist.ts)
@@ -77,7 +82,7 @@ const transports = (agent: (op: any) => Promise<any>) => ({
   challenge: async ({ setupToken, returnOrigin, returnPath }: any) => ({ ...(issueClaimChallenge(setupToken, returnOrigin, returnPath) as any), audience: origin }),
   agent,
   claim: async ({ setupToken, proof }: any) => commitSignedClaim(setupToken, proof),
-  checkAuth: async (proof: string) => (await answerCheckAuthV2({ header: proof, method: 'GET', path: C.CHECK_AUTH_PATH, rawQuery: '', proto: 'http', host: '127.0.0.1', origin: PAGE, mainServerName: null, claims: claims(), useNonce })).body,
+  checkAuth: async (proof: string) => (await answerCheckAuthV2({ header: proof, method: 'GET', path: C.CHECK_AUTH_PATH, rawQuery: '', proto: 'http', host: '127.0.0.1', origin: PAGE, mainServerName: null, claims: claims(), rootNamespace, useNonce })).body,
 });
 
 // What QRConnect hands the caller after the card's sign-in (identityConnect.ts PageSession): never a seed.
@@ -143,6 +148,56 @@ try {
   }
   await assert.rejects(() => createPageSigner({ session: sessionOf(bea), origin: PAGE }).ready(), /KEYCHAIN_HAS_OTHER_KEYS/);
   assert.equal((await keychainOf('bea.localhost')).length, 1, 'nothing added to a keychain that already had a key');
+
+  // 6. anchoredNamespaceOf: a recorded namespace wins; a claim from before v2 (username only) reads <username>.<root>.
+  assert.equal(anchoredNamespaceOf({ namespaces: { h: 'x.localhost' }, usernames: { h: 'y' } } as any, 'h', 'localhost'), 'x.localhost');
+  assert.equal(anchoredNamespaceOf({ usernames: { h: 'Bea' } } as any, 'h', 'localhost'), 'bea.localhost');
+  assert.equal(anchoredNamespaceOf({ usernames: { h: 'bea' } } as any, 'h', null), null, 'no root, no guess');
+  assert.equal(anchoredNamespaceOf({ usernames: { h: 'a.b' } } as any, 'h', 'localhost'), null, 'a username is one label');
+  assert.equal(anchoredNamespaceOf({ usernames: {} } as any, 'h', 'localhost'), null);
+
+  // 7. the real-world case: a gateway claimed before v2 by cara with a keychain key this browser holds (the Keys page's
+  // local vault), anchored as that key, and no namespace recorded. The page signs with that key once unlocked.
+  const cara = await claimIdentity(origin, 'cara', 'cara-secret-not-real', rootNamespace);
+  const caraSeed = crypto.randomBytes(32);
+  const caraPair = await importEd25519SigningKey(new Uint8Array(caraSeed));
+  const caraRaw = Buffer.from(await crypto.subtle.exportKey('raw', caraPair.publicKey)).toString('base64url');
+  let caraKeyId = '';
+  {
+    const nonce = crypto.randomBytes(16).toString('base64url');
+    const timestamp = Date.now();
+    const newKey = { publicKey: caraRaw, label: 'netgetClaimTest', admin: true };
+    const signature = await cara.sign(normalizeProofMessage({ op: 'keychain-register', namespace: cara.namespace, newKey, nonce, timestamp, identityHash: cara.identityHash }));
+    const res = await post(origin, '/api/v1/keychain/keys', { namespace: cara.namespace, identityHash: cara.identityHash, newKey, nonce, timestamp, signature });
+    assert.equal(res.status, 201);
+    caraKeyId = res.json.key.keyId;
+  }
+  // this browser's vault, in memory: the entry by keyId, locked until its passphrase
+  const unlocked = new Set<string>();
+  const vault = {
+    find: (ns: string, keyId: string) => (ns === 'cara.localhost' && keyId === caraKeyId ? { publicKeyRaw: caraRaw } : null),
+    isUnlocked: (ns: string, raw: string) => unlocked.has(ns + ':' + raw),
+    // like the real vault (localIdentityVault): a passphrase that does not open the envelope throws
+    unlock: async (ns: string, raw: string, passphrase: string) => { if (passphrase !== 'cara-passphrase') throw new Error('Unable to unlock identity root'); unlocked.add(ns + ':' + raw); return true; },
+    sign: async (ns: string, raw: string, bytes: string) => {
+      if (!unlocked.has(ns + ':' + raw)) throw new Error('LOCAL_KEY_LOCKED');
+      return signEd25519Proof(caraPair.privateKey, bytes);
+    },
+  };
+  const oldClaims = { gatewayId: 'old', owner: cara.identityHash, admins: { [cara.identityHash]: true }, grants: { [cara.identityHash]: OWNER_CLAIM_SCOPES }, pubkeys: { [cara.identityHash]: caraRaw }, usernames: { [cara.identityHash]: 'cara' } } as any;
+  const oldNonce = createNonceBook();
+  const checkOld = async (proof: string, root: string | null) => (await answerCheckAuthV2({ header: proof, method: 'GET', path: C.CHECK_AUTH_PATH, rawQuery: '', proto: 'http', host: '127.0.0.1', origin: PAGE, mainServerName: null, claims: oldClaims, rootNamespace: root, useNonce: oldNonce })).body as any;
+  const caraPage = createPageSigner({ session: sessionOf(cara), origin: PAGE, localKeys: vault });
+  await assert.rejects(() => caraPage.ready(), (e: any) => e.reason === 'KEY_LOCKED' && e.key?.label === 'netgetClaimTest', 'held but locked: asks for its passphrase');
+  assert.equal(await caraPage.unlock('wrong'), false, 'a wrong passphrase opens nothing');
+  assert.equal(await caraPage.unlock('cara-passphrase'), true);
+  assert.equal((await caraPage.ready()).keyId, caraKeyId, 'the page signs with the key the gateway anchored');
+  assert.equal((await keychainOf('cara.localhost')).length, 1, 'no page key registered beside it');
+  const old = await C.askStanding({ signer: 'cara.localhost', origin: PAGE, transports: { ...transports(caraPage.agent), checkAuth: (proof: string) => checkOld(proof, rootNamespace) } });
+  assert.equal(old.standing.role, 'owner', 'owner of a gateway claimed before v2');
+  const refused = await checkOld((await caraPage.agent(C.checkAuthOperation({ audience: PAGE }))).proof, null);
+  assert.equal(refused.error, 'V2_NAMESPACE_MISMATCH', 'without the root the old claim names no namespace, as before');
+  console.log('local-claim-page: gateway claimed before v2 -> ' + old.text);
 } finally {
   await deleteMonadProcess(TEST_MONAD_NAME).catch(() => {});
   fs.rmSync(tmpDataDir, { recursive: true, force: true });

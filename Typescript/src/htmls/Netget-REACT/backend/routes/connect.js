@@ -9,7 +9,7 @@ import { answerCheckAuthV2, CONNECT_CHECK_AUTH_PATH } from "../../../../modules/
 import { createNonceBook } from "../../../../modules/NetGetX/Auth/meProofV2.ts";
 import { answerLocalRuntimes, CONNECT_LOCAL_RUNTIMES_PATH } from "../../../../modules/NetGetX/Auth/connectLocalRuntimes.ts";
 import { GatewayClaimsManager } from "../../../../modules/NetGetX/Auth/GatewayClaimsManager.ts";
-import { getMainServerName } from "../../../../kernel/netgetMonadProcess.ts";
+import { getGatewayRootNamespace, getMainServerName } from "../../../../kernel/netgetMonadProcess.ts";
 
 const router = express.Router();
 const useNonce = createNonceBook();
@@ -28,6 +28,7 @@ router.get(CONNECT_CHECK_AUTH_PATH, async (req, res) => {
         origin: req.get('origin') || null,
         mainServerName: getMainServerName(),
         claims: new GatewayClaimsManager(undefined, { ledger: false }).read(),
+        rootNamespace: getGatewayRootNamespace(),
         useNonce,
     });
     res.set('Cache-Control', 'no-store');
@@ -47,6 +48,7 @@ router.get(CONNECT_LOCAL_RUNTIMES_PATH, async (req, res) => {
         origin: req.get('origin') || null,
         mainServerName: getMainServerName(),
         claims: new GatewayClaimsManager(undefined, { ledger: false }).read(),
+        rootNamespace: getGatewayRootNamespace(),
         useNonce,
     });
     res.set('Cache-Control', 'no-store');

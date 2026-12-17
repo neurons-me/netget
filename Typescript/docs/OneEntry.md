@@ -7,8 +7,12 @@
 > time), registers it once in the namespace's keychain through the root (the keychain's bootstrap path), and signs the
 > same me-proof/2 the agent signs, with the same checks. netget verifies it unchanged (claim: the keychain key; reads:
 > the key anchored at the claim). The identity agent's window is for an identity from elsewhere (`suign.cleaker.me` on
-> localhost), not this root's own; that path is not wired on the machine's door yet. Limit: the root may add a key only
-> while the keychain is empty, so a .me whose keychain already holds another key gets `KEYCHAIN_HAS_OTHER_KEYS`, in words.
+> localhost), not this root's own; that path is not wired on the machine's door yet. A key this browser already holds for
+> the .me (registered in its keychain, sealed in the Keys page's local vault) is used as it is, after its passphrase on the
+> card (`KEY_LOCKED`): that is the key a gateway claimed earlier anchored. A page key is made only while the keychain is
+> empty (the root may add a key only then); keys held elsewhere and none here give `KEYCHAIN_HAS_OTHER_KEYS`, in words.
+> Claims recorded before v2 have `usernames[hash]` but no `namespaces[hash]`: check-auth reads their anchored namespace
+> as `<username>.<gateway root>` (`connectCheckAuth.ts anchoredNamespaceOf`; a recorded namespace always wins).
 > Test: `tests/gateway-local-claim-page.test.ts` (needs monad ≥ 3.1.0 like the agent test: `NETGET_TEST_MONAD_AI`).
 > The note below (2026-12-16) describes the agent-signed flow this replaced on the machine's door.
 

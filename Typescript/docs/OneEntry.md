@@ -9,8 +9,26 @@
 > repo, unpublished) verifies me-proof/2 at `POST /api/v1/gateway/:id/bootstrap` on its own and writes the owner's scopes
 > itself; monad.ai ≤ 3.0.2 refuses the v2 bootstrap, so `tests/gateway-local-claim.test.ts` passes only against the newer
 > monad (`npm run test:local-claim:monad-repo` with `NETGET_TEST_MONAD_AI`, see `tests/_monadUnderTest.mjs`) until netget
-> depends on a published release. Still only on `dev/agent-local`: `GET /api/v1/agent/open`. Not mounted on the page
-> yet: the QR.me needs `identityConnect` in namespace mode (this.gui). Tests: `tests/me-proof-v2.test.ts`, `tests/gateway-local-claim.test.ts`.
+> depends on a published release. Still only on `dev/agent-local`: `GET /api/v1/agent/open`. Mounted on the machine's
+> own door (`127.0.0.1`, or `localhost` when netget served it) by `session/useLocalClaim.js` through this.gui's QR.me in namespace
+> mode (`Cleaker identityConnect / onNamespaceChange / standing`, this.gui after 4.2.1, unreleased); the agent is
+> `VITE_IDENTITY_AGENT_ORIGIN` / `window.__NETGET_IDENTITY_AGENT__`, default `https://cleaker.me/`, never this door's origin.
+> Tests: `tests/me-proof-v2.test.ts`, `tests/gateway-local-claim.test.ts`, `tests/connect-local-runtimes.test.ts`, `tests/gateway-local-root.test.ts`.
+
+> **2026-12-16 — root/ on the machine's door.** After the agent-signed standing says **owner** (or the explicit grant
+> `gateway:control:runtimes-read`), `session/LocalRootPanel.jsx` shows three things, never mixed:
+> * **Runtimes locales** — this installation's monads (its CLI registry, `MONADS_HOME` or `~/.monad/monads`), each with the root it
+>   was started with and its status, from `GET /connect/local-runtimes` (`Auth/connectLocalRuntimes.ts`, `runtime/localRuntimes.ts`).
+>   That route verifies the agent's me-proof/2 exactly like `/connect/check-auth`, then requires the gateway's owner or the grant:
+>   no proof is 401 from any address (nginx forwards public doors over loopback, so loopback proves nothing), a verified
+>   non-owner is 403 `NOT_INSTALLATION_AUTHORITY` — a branch claim (`ana.localhost`) or an admin without the grant included.
+>   It answers loopback endpoints only, no record paths, no discovery; a door (`netget.site`) is a root only if a record was
+>   started with it; the hostname names (`<host>`, `<host>.local`) come back as derived aliases of localhost, `creatable: false`.
+>   `/.mesh/monads` is not used: it merges this registry with the kernel index and what was only heard of.
+> * **Usuarios bajo este root** — the selected root's branches `<username>.<root>`, from its monad's public directory.
+> * **Crear namespace (solo CLI en este corte)** — the exact `monads start <name> --namespace <ns>` and its requirements (shell
+>   access, a separate process, a root frozen at boot). The page runs nothing; derived aliases, `localhost` and roots already
+>   running here are refused in words (`createRootPreview`). Signed `monad.create` stays a later design (monad-control-orders.md).
 > The root is the gateway's monad's, not a constant: `/setup/challenge` answers `root`, and the page refuses in words
 > (`explainClaimError`) when it is not the one typed. The machine is the root: in the newer monad a new monad defaults to
 > `localhost`, and the hostname is a name derived from it (still its own: `alice.<hostname>` keeps claim, keychain, surface and

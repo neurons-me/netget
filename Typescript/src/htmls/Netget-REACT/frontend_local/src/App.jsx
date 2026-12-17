@@ -2,10 +2,12 @@ import { useEffect, useState } from 'react';
 import { LauncherPopoverProvider } from 'this.gui';
 import { SeedSessionProvider, HostSurface, Cleaker, Me } from 'this.gui/react';
 import { resolveNetgetSeedFromCredentials, netgetMonadTransportOrigin } from './session/resolveNetgetSeed.js';
-import { readProviderBoot, frontendRole } from './session/providerBoot.js';
+import { readProviderBoot, frontendRole, isMachineHost } from './session/providerBoot.js';
 import { resolveEntry, needsDeclaration } from './session/entryContext.js';
 import { atPanelPointer } from './session/offerGatewayDocument.js';
 import GatewayPointer from './session/GatewayPointer.jsx';
+import { useLocalClaim } from './session/useLocalClaim.js';
+import LocalRootPanel from './session/LocalRootPanel.jsx';
 
 // ONE entry for every door: the this.gui shell (Cleaker) in namespace mode, and nothing else -- no app document, no
 // pages, no brand. The first encounter is the namespace's own landing (Storybook "Getting Started/Namespace ->
@@ -52,6 +54,11 @@ function usePagePath() {
 
 const resolveHere = (declared) => resolveEntry({ host: HOST_NAME, boot: PROVIDER_BOOT, declared, pathname: window.location.pathname });
 
+// The machine's own door: 127.0.0.1 (root mode), or localhost when netget itself served it (no monad's boot). Only there
+// does the QR.me claim the gateway / ask the standing (session/useLocalClaim.js); every other door is untouched.
+const isLocalMachineDoor = (entry) => Boolean(entry && entry.kind === 'gateway' && (isMachineHost(HOST_NAME) || HOST_NAME === 'localhost'));
+const ENV = typeof import.meta !== 'undefined' && import.meta.env ? import.meta.env : {};
+
 function EntryApp() {
   const pathname = usePagePath();
   // A namespace door was already told its namespace by the monad: nothing to ask. Any other door asks the gateway which door
@@ -78,6 +85,7 @@ function EntryApp() {
     });
     return () => { cancelled = true; clearTimeout(timer); controller.abort(); };
   }, [asks]);
+  const local = useLocalClaim({ entry, enabled: isLocalMachineDoor(entry), transportOrigin: netgetMonadTransportOrigin(), env: ENV });
   if (entry === undefined) return null;
   // A namespace's origin at /netget: the pointer to the machine's own door, never a panel in this origin (GRO-50).
   if (atPanelPointer({ entry, pathname })) {
@@ -93,7 +101,11 @@ function EntryApp() {
           resolveSeedFromCredentials={resolveNetgetSeedFromCredentials}
           hideBarItems={entry.hideBarItems}
           semanticPath={entry.semanticPath}
+          {...(local.enabled ? { identityConnect: local.identityConnect, onNamespaceChange: local.onNamespaceChange, standing: local.standing } : {})}
         />
+        {local.enabled && local.owner && (
+          <LocalRootPanel root={local.root} runtimes={local.runtimes} users={local.users} onRefresh={local.refreshRuntimes} busy={local.busy} host={HOST_NAME} />
+        )}
       </Me>
     </LauncherPopoverProvider>
   );

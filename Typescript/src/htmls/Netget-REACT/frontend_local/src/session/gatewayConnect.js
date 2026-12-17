@@ -14,8 +14,9 @@
 //
 // 2026-12-16: the claim and the standing accept the AGENT's me-proof/2 (/setup/claim's `v2`, GET /connect/check-auth),
 // verified by netget only when it binds what v1 bound (modules/NetGetX/Auth/meProofV2.ts). The flow for
-// <username>.localhost is below (prepareClaim / commitClaim / askStanding). Still not mounted on the page: the QR.me of
-// the bare landing (this.gui Cleaker/Namespace) has no identityConnect in namespace mode yet. See docs/OneEntry.md.
+// <username>.localhost is below (prepareClaim / commitClaim / askStanding). Mounted on the machine's own door (127.0.0.1)
+// by session/useLocalClaim.js through this.gui's QR.me (Cleaker identityConnect / standing); after the owner's standing,
+// the root/ view (session/LocalRootPanel.jsx; helpers at the end of this file). See docs/OneEntry.md.
 import { bodyHash, canonicalJson } from 'this.me';
 
 export const NETGET_KEY_PATH = 'keys.netget';
@@ -287,4 +288,108 @@ export function explainClaimError(error) {
   }
   if (msg.startsWith('CLAIM_REFUSED:')) return msg.slice('CLAIM_REFUSED:'.length);
   return CLAIM_ERROR_TEXT[msg] || null;
+}
+
+// ── root/ on the machine's door: this installation's runtimes, its root's users, and creating a root (CLI only) ─────────
+// (Sui, 2026-12-16) Three things, never mixed:
+//   * Runtimes locales: the monads THIS installation runs (its CLI registry), each with the root it was started with.
+//     Only through GET /connect/local-runtimes, signed by the agent and answered only to the gateway's owner (or the
+//     explicit gateway:control:runtimes-read grant). Never /.mesh/monads: that index also carries what was merely heard of.
+//   * Usuarios bajo este root: the branches of the selected root (<username>.<root>), from its monad's directory.
+//     Claiming one (ana.localhost) is authority over that branch, not over the installation.
+//   * Crear namespace: not from this page in this cut. A root is a separate process whose root is frozen at boot; the
+//     page shows the exact CLI command and what it needs, and runs nothing (monad-control-orders.md: HTTP orders closed).
+
+export const LOCAL_RUNTIMES_PATH = '/connect/local-runtimes';
+export const RUNTIMES_READ_SCOPE = 'gateway:control:runtimes-read';
+
+/** Whether a standing may read the installation's runtimes: the owner, or the explicit grant. Never from a name. */
+export function mayReadRuntimes(standing) {
+  const s = standing || {};
+  return s.role === 'owner' || (Array.isArray(s.scopes) && s.scopes.includes(RUNTIMES_READ_SCOPE));
+}
+
+/** The read the agent signs for the runtimes: exactly GET /connect/local-runtimes, no query, at this door. */
+export function localRuntimesOperation({ audience, root = LOCAL_ROOT, ttlMs = 60000 }) {
+  return Object.freeze({ ...checkAuthOperation({ audience, root, ttlMs }), path: LOCAL_RUNTIMES_PATH });
+}
+
+const STATUSES = ['running', 'starting', 'paused', 'stopped', 'dead'];
+
+/** The projection as the page keeps it: local-registry entries only (anything else dropped), and the derived aliases. */
+export function runtimesView(answer) {
+  const a = answer && typeof answer === 'object' ? answer : {};
+  const localRuntimes = (Array.isArray(a.localRuntimes) ? a.localRuntimes : [])
+    .filter((r) => r && r.source === 'local-registry' && NAMESPACE.test(lower(r.root)))
+    .map((r) => Object.freeze({
+      name: String(r.name || ''),
+      root: lower(r.root),
+      status: STATUSES.includes(r.status) ? r.status : 'dead',
+      port: Number.isInteger(r.port) ? r.port : null,
+    }));
+  const d = a.derivedAliases && typeof a.derivedAliases === 'object' ? a.derivedAliases : {};
+  const derived = (Array.isArray(d.names) ? d.names : []).map(lower).filter((n) => NAMESPACE.test(n));
+  return Object.freeze({ localRuntimes: Object.freeze(localRuntimes), derivedAliases: Object.freeze(derived) });
+}
+
+/** From a click: the agent signs the read, netget answers the runtimes. transports: { agent(op), localRuntimes(proof) -> { status, body } }. */
+export async function askLocalRuntimes({ signer, origin, transports, root = LOCAL_ROOT }) {
+  const grant = grantFor(await transports.agent(localRuntimesOperation({ audience: origin, root })), signer);
+  const answer = await transports.localRuntimes(grant.proof);
+  if (!answer || answer.status !== 200) throw new Error('RUNTIMES_REFUSED:' + String((answer && answer.body && answer.body.error) || (answer && answer.status) || 'unknown'));
+  return runtimesView(answer.body);
+}
+
+/** The branches of the selected root, from its monad's directory ({ users: [{ username }] }): <username>.<root>, sorted. */
+export function usersUnderRoot(directory, root = LOCAL_ROOT) {
+  const r = lower(root);
+  const list = directory && Array.isArray(directory.users) ? directory.users : [];
+  const names = list.map((u) => lower(u && (u.username || u.handle))).filter((u) => LABEL.test(u));
+  return [...new Set(names)].sort().map((u) => Object.freeze({ username: u, namespace: u + '.' + r }));
+}
+
+export const CREATE_ROOT_REQUIREMENTS = Object.freeze([
+  'Shell access to this machine (the command runs there, not from this page).',
+  'A separate process: one monad per root, with its own port and state.',
+  'Its root is frozen when it boots: changing it later means stopping it and starting another.',
+]);
+
+const PROCESS_NAME = /^[a-z0-9][a-z0-9_-]{0,62}$/;
+
+/**
+ * The CLI command that would create a root, and why it may not be a good one. Pure: it runs nothing.
+ * input: { name (process), namespace (root), localRuntimes, derivedAliases, host (this page's hostname) }.
+ * blocked: a reason the command is not offered (derived alias of localhost, invalid, already running here); else null.
+ */
+export function createRootPreview({ name, namespace, localRuntimes = [], derivedAliases = [], host = '' }) {
+  const ns = lower(namespace);
+  const proc = lower(name);
+  const warnings = [];
+  let blocked = null;
+  // The machine's derived names (from the runtimes answer) and this page's host when it is one (<host>.local).
+  const derived = new Set(derivedAliases.map(lower).filter(Boolean));
+  if (lower(host).endsWith('.local')) derived.add(lower(host));
+  if (!ns || !NAMESPACE.test(ns)) blocked = 'NAMESPACE_INVALID';
+  else if (ns === LOCAL_ROOT || /^127(?:\.\d{1,3}){3}$/.test(ns)) blocked = 'IS_LOCALHOST';
+  else if (derived.has(ns)) blocked = 'DERIVED_ALIAS';
+  else if (!proc || !PROCESS_NAME.test(proc)) blocked = 'PROCESS_NAME_INVALID';
+  else if (localRuntimes.some((r) => r && lower(r.root) === ns && r.status !== 'dead' && r.status !== 'stopped')) blocked = 'ROOT_ALREADY_RUNNING';
+  if (!blocked && ns.endsWith('.local')) warnings.push('*.local names are mDNS names of machines; it is probably an alias of this one, not a root.');
+  if (!blocked && ns.endsWith('.' + LOCAL_ROOT)) warnings.push(ns + ' is a branch of localhost (a user), not a separate root: claim it as a user instead.');
+  if (!blocked && localRuntimes.some((r) => r && lower(r.name) === proc)) warnings.push('A runtime named ' + proc + ' is already recorded here; the CLI will refuse or replace it.');
+  const command = blocked ? null : 'monads start ' + proc + ' --namespace ' + ns;
+  return Object.freeze({ command, blocked, warnings: Object.freeze(warnings), requirements: CREATE_ROOT_REQUIREMENTS });
+}
+
+const ROOT_ERROR_TEXT = {
+  NAMESPACE_INVALID: 'A root is a DNS name: lowercase labels separated by dots.',
+  IS_LOCALHOST: 'localhost is this machine\'s own root; it already exists.',
+  DERIVED_ALIAS: 'That name is derived from this machine\'s hostname: an alias of localhost, not a root to create.',
+  PROCESS_NAME_INVALID: 'A process name is lowercase letters, digits, - and _ (for example cleaker).',
+  ROOT_ALREADY_RUNNING: 'A runtime of this installation already serves that root.',
+};
+
+/** One sentence for why a root is not offered, or null. */
+export function explainRootBlock(blocked) {
+  return ROOT_ERROR_TEXT[blocked] || null;
 }

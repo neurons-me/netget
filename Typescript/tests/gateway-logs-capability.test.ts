@@ -234,8 +234,10 @@ try {
   console.log('\n[1] no proof, no capability -- including from a simulated cross-origin page');
   {
     const r = await signedRequest(node, 'localhost', 'GET', '/logs?type=access', { noProof: true, origin: 'https://evil.example' });
-    check('no X-Me-Proof at all -> 401, even though CORS reflects the Origin', r.status === 401, JSON.stringify(r.json));
-    check('Access-Control-Allow-Origin IS reflected (confirms the cross-origin read path this closes is real)', r.headers['access-control-allow-origin'] === 'https://evil.example', r.headers);
+    check('no X-Me-Proof at all -> 401', r.status === 401, JSON.stringify(r.json));
+    // Since 2026-12-17 a foreign Origin is no longer reflected ($netget_cors_origin, tests/cors-origin-allowlist.test.ts):
+    // even a readable answer would stay out of that page's reach.
+    check('Access-Control-Allow-Origin is NOT reflected for a foreign origin', r.headers['access-control-allow-origin'] === undefined, r.headers);
   }
   {
     anchor({});

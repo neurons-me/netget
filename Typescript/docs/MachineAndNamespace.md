@@ -50,9 +50,15 @@ through the admin block needs a signed `X-Me-Proof` (or a signed tree write), wh
   this gateway and signs). A blanket `Origin` rule would add nothing there and would break that.
 - **Anything authorized only by being on the machine** (root-mode actions, today none) must check `Host` exactly
   `127.0.0.1[:port]` / `[::1]` and `Origin` equal to that same origin, and send no CORS headers.
-- **Found 2026-12-13:** some loopback-gated *reads* reflect any `Origin` with credentials (`networks.lua`,
-  `/apps/<name>/` static aliases), so a page elsewhere can read their answers through your browser. Worth closing
-  when root mode gains its own actions.
+- **Found 2026-12-13, closed 2026-12-17:** every admin location reflected any `Origin` with credentials
+  (`networks.lua`, `/apps/<name>/`, `/healthcheck`, the status reads...), so a page elsewhere could read their answers
+  through your browser. Now `$netget_cors_origin` (`corsOriginMapBlock` in `setNginxConfigRoutes.ts`) names only the
+  origins this installation serves to its owner -- `localhost`, `127.0.0.1`, `[::1]`, the machine's `.local` name and
+  its local/public IP, on any port, http or https -- plus the exact origins listed in `xConfig.json` `corsOrigins`
+  (another gateway's panel, the browser extension). Any other page gets no `Access-Control-Allow-Origin`, so the
+  browser keeps the answer from it. `<handle>.localhost` is not on the list: it is a user's origin, not the root's.
+  Signed actions are unchanged: a page whose origin is listed can still sign and send them. Tested in
+  `tests/cors-origin-allowlist.test.ts` (disposable OpenResty).
 
 On a VM, root mode is never published on the public IP. You reach it with an SSH tunnel, so it is loopback again,
 with the same code and the same rule:

@@ -51,6 +51,47 @@ export function resolveGatewayUpstream(xConfigData: Record<string, unknown> = {}
   return /^http:\/\/(127\.0\.0\.1|localhost|\[::1\]):\d{2,5}$/.test(raw) ? raw : fallback;
 }
 
+/**
+ * Which browser origins may read the gateway's answers (docs/MachineAndNamespace.md §3).
+ *
+ * A page anywhere on the internet can make your browser send requests to this machine: "it arrived over loopback"
+ * proves nothing about whose script sent it. Until 2026-12-17 every admin location echoed the request's Origin with
+ * credentials, so any page you opened could also READ the answers of loopback-gated reads (registry, networks, status).
+ * Signed actions were never at stake (a proof authorizes them, from any origin); the answers were.
+ *
+ * Allowed: the names this installation serves to its owner (localhost, 127.0.0.1, [::1], the machine's .local name, its
+ * local/public IP), on any port and http or https (a port is transport; an SSH tunnel to 127.0.0.1:8080 is still this
+ * machine), plus the exact origins the owner lists in xConfig.corsOrigins (another gateway's panel, the extension).
+ * `<handle>.localhost` is NOT included: it is a user's origin, whose apps are not the root's code.
+ * Anything else maps to "" and nginx adds no header for an empty value, so the browser keeps the answer from the page.
+ */
+export function corsOriginMapBlock(input: { hostNames: string[]; extraOrigins?: unknown }): string {
+  const hosts = new Set(['localhost', '127\\.0\\.0\\.1', '\\[::1\\]']);
+  for (const h of input.hostNames) {
+    const name = String(h || '').trim().toLowerCase().replace(/\.$/, '');
+    if (/^[a-z0-9.-]+$/.test(name)) hosts.add(name.replace(/\./g, '\\.'));
+  }
+  const exact: string[] = [];
+  for (const o of Array.isArray(input.extraOrigins) ? input.extraOrigins : []) {
+    const value = String(o || '').trim();
+    try {
+      const u = new URL(value);
+      const allowedScheme = ['http:', 'https:', 'chrome-extension:', 'moz-extension:'].includes(u.protocol);
+      // Node gives an extension URL the origin "null"; its origin is still scheme + host.
+      const origin = u.origin === 'null' ? `${u.protocol}//${u.host}` : u.origin;
+      if (allowedScheme && u.host && origin === value && !/["\\\s;{}]/.test(value)) exact.push(value);
+    } catch { /* not an origin: ignored */ }
+  }
+  const lines = [
+    '    map $http_origin $netget_cors_origin {',
+    '        default "";',
+    `        "~^https?://(${[...hosts].join('|')})(:[0-9]{1,5})?$" $http_origin;`,
+    ...exact.map((o) => `        "${o}" $http_origin;`),
+    '    }',
+  ];
+  return lines.join('\n');
+}
+
 /** The server_name of a domain's block: the domain, plus its wildcard when that is registered too. */
 export function serverNamesFor(domain: string, registered: ReadonlySet<string>): string {
   const wildcard = `*.${domain}`;
@@ -124,7 +165,7 @@ function getAppFrontendDistLocations(): string {
         alias ${aliasRoot};
         try_files $uri $uri/ /index.html;
         add_header 'Cache-Control' 'no-cache' always;
-        add_header 'Access-Control-Allow-Origin' $http_origin always;
+        add_header 'Access-Control-Allow-Origin' $netget_cors_origin always;
         add_header 'Access-Control-Allow-Credentials' 'true' always;
         add_header 'Access-Control-Allow-Methods' 'GET, OPTIONS' always;
         add_header 'Access-Control-Allow-Headers' 'Content-Type, Authorization' always;
@@ -136,7 +177,7 @@ function getAppFrontendDistLocations(): string {
         set $apps_action frontend_mode;
         set $apps_target ${name};
         content_by_lua_file lua/handlers/apps.lua;
-        add_header 'Access-Control-Allow-Origin' $http_origin always;
+        add_header 'Access-Control-Allow-Origin' $netget_cors_origin always;
         add_header 'Access-Control-Allow-Credentials' 'true' always;
         add_header 'Access-Control-Allow-Methods' 'GET, POST, OPTIONS' always;
         add_header 'Access-Control-Allow-Headers' 'Content-Type, Authorization' always;
@@ -263,7 +304,7 @@ export function getNetgetAppConfContent(layout: OpenRestyLayout = detectOpenRest
   // live here instead.
   const controlActionGate = `
         if ($request_method = OPTIONS) {
-            add_header 'Access-Control-Allow-Origin' $http_origin always;
+            add_header 'Access-Control-Allow-Origin' $netget_cors_origin always;
             add_header 'Access-Control-Allow-Credentials' 'true' always;
             add_header 'Access-Control-Allow-Methods' 'POST, OPTIONS' always;
             add_header 'Access-Control-Allow-Headers' 'Content-Type, X-Me-Proof' always;
@@ -460,7 +501,7 @@ ${proxyHeaders}
         # one that's actually correct here anyway ('*' is invalid alongside
         # Access-Control-Allow-Credentials: true per the CORS spec).
         proxy_hide_header 'Access-Control-Allow-Origin';
-        add_header 'Access-Control-Allow-Origin' $http_origin always;
+        add_header 'Access-Control-Allow-Origin' $netget_cors_origin always;
         add_header 'Access-Control-Allow-Credentials' 'true' always;
         add_header 'Access-Control-Allow-Methods' 'GET, POST, OPTIONS' always;
         add_header 'Access-Control-Allow-Headers' 'Content-Type, Authorization, X-Forwarded-Host' always;
@@ -493,7 +534,7 @@ ${proxyHeaders}
         # one that's actually correct here anyway ('*' is invalid alongside
         # Access-Control-Allow-Credentials: true per the CORS spec).
         proxy_hide_header 'Access-Control-Allow-Origin';
-        add_header 'Access-Control-Allow-Origin' $http_origin always;
+        add_header 'Access-Control-Allow-Origin' $netget_cors_origin always;
         add_header 'Access-Control-Allow-Credentials' 'true' always;
         add_header 'Access-Control-Allow-Methods' 'GET, POST, OPTIONS' always;
         add_header 'Access-Control-Allow-Headers' 'Content-Type, Authorization, X-Forwarded-Host' always;
@@ -550,7 +591,7 @@ ${proxyHeaders}
         set $apps_action frontend_mode;
         set $apps_target $1;
         content_by_lua_file lua/handlers/apps.lua;
-        add_header 'Access-Control-Allow-Origin' $http_origin always;
+        add_header 'Access-Control-Allow-Origin' $netget_cors_origin always;
         add_header 'Access-Control-Allow-Credentials' 'true' always;
         add_header 'Access-Control-Allow-Methods' 'GET, POST, OPTIONS' always;
         add_header 'Access-Control-Allow-Headers' 'Content-Type, Authorization' always;
@@ -604,7 +645,7 @@ ${proxyHeaders}
         proxy_pass ${devProxyTarget};
 ${proxyHeaders}
 ${netgetPanelErrorHandling}
-        add_header 'Access-Control-Allow-Origin' $http_origin always;
+        add_header 'Access-Control-Allow-Origin' $netget_cors_origin always;
         add_header 'Access-Control-Allow-Credentials' 'true' always;
         add_header 'Access-Control-Allow-Methods' 'GET, POST, PUT, DELETE, OPTIONS' always;
         add_header 'Access-Control-Allow-Headers' 'Content-Type, Authorization' always;
@@ -624,7 +665,7 @@ ${netgetPanelErrorHandling}
         index index.html;
         try_files $uri $uri/ /index.html;
         add_header 'Cache-Control' 'no-cache' always;
-        add_header 'Access-Control-Allow-Origin' $http_origin always;
+        add_header 'Access-Control-Allow-Origin' $netget_cors_origin always;
         add_header 'Access-Control-Allow-Credentials' 'true' always;
         add_header 'Access-Control-Allow-Methods' 'GET, POST, PUT, DELETE, OPTIONS' always;
         add_header 'Access-Control-Allow-Headers' 'Content-Type, Authorization' always;
@@ -648,7 +689,7 @@ ${proxyHeaders}
         if ($request_method = OPTIONS) { return 204; }
         root ${distRoot};
         try_files $uri =404;
-        add_header 'Access-Control-Allow-Origin' $http_origin always;
+        add_header 'Access-Control-Allow-Origin' $netget_cors_origin always;
         add_header 'Access-Control-Allow-Credentials' 'true' always;
         add_header 'Access-Control-Allow-Methods' 'GET, OPTIONS' always;
         add_header 'Access-Control-Allow-Headers' 'Content-Type, Authorization' always;
@@ -852,7 +893,7 @@ ${isDevFrontend ? netgetPanelErrorLocation : ''}
         if ($request_method = OPTIONS) { return 204; }
         content_by_lua_file lua/handlers/networks.lua;
         try_files $uri $uri/ /index.html;
-        add_header 'Access-Control-Allow-Origin' $http_origin always;
+        add_header 'Access-Control-Allow-Origin' $netget_cors_origin always;
         add_header 'Access-Control-Allow-Credentials' 'true' always;
         add_header 'Access-Control-Allow-Methods' 'GET, POST, PUT, DELETE, OPTIONS' always;
         add_header 'Access-Control-Allow-Headers' 'Content-Type, Authorization, X-Me-Proof' always;
@@ -863,7 +904,7 @@ ${isDevFrontend ? netgetPanelErrorLocation : ''}
     location /deploy {
         if ($request_method = OPTIONS) { return 204; }
         content_by_lua_file lua/handlers/deploy.lua;
-        add_header 'Access-Control-Allow-Origin' $http_origin always;
+        add_header 'Access-Control-Allow-Origin' $netget_cors_origin always;
         add_header 'Access-Control-Allow-Credentials' 'true' always;
         add_header 'Access-Control-Allow-Methods' 'GET, POST, PUT, DELETE, OPTIONS' always;
         add_header 'Access-Control-Allow-Headers' 'Content-Type, Authorization' always;
@@ -876,7 +917,7 @@ ${isDevFrontend ? netgetPanelErrorLocation : ''}
         if ($request_method = OPTIONS) { return 204; }
         root ${distRoot};
         try_files $uri $uri/ /index.html;
-        add_header 'Access-Control-Allow-Origin' $http_origin always;
+        add_header 'Access-Control-Allow-Origin' $netget_cors_origin always;
         add_header 'Access-Control-Allow-Credentials' 'true' always;
         add_header 'Access-Control-Allow-Methods' 'GET, POST, PUT, DELETE, OPTIONS' always;
         add_header 'Access-Control-Allow-Headers' 'Content-Type, Authorization' always;
@@ -893,7 +934,7 @@ ${viteAssetLocation}
         access_by_lua_file  lua/middleware/me_sig.lua;
         set $auth_action check_auth;
         content_by_lua_file lua/handlers/auth.lua;
-        add_header 'Access-Control-Allow-Origin' $http_origin always;
+        add_header 'Access-Control-Allow-Origin' $netget_cors_origin always;
         add_header 'Access-Control-Allow-Credentials' 'true' always;
         add_header 'Access-Control-Allow-Methods' 'GET, POST, OPTIONS' always;
         add_header 'Access-Control-Allow-Headers' 'Content-Type, X-Me-Proof' always;
@@ -904,7 +945,7 @@ ${viteAssetLocation}
         if ($request_method = OPTIONS) { return 204; }
         set $auth_action logout;
         content_by_lua_file lua/handlers/auth.lua;
-        add_header 'Access-Control-Allow-Origin' $http_origin always;
+        add_header 'Access-Control-Allow-Origin' $netget_cors_origin always;
         add_header 'Access-Control-Allow-Credentials' 'true' always;
         add_header 'Access-Control-Allow-Methods' 'GET, POST, PUT, DELETE, OPTIONS' always;
         add_header 'Access-Control-Allow-Headers' 'Content-Type, Authorization' always;
@@ -916,7 +957,7 @@ ${viteAssetLocation}
         if ($request_method = OPTIONS) { return 204; }
         set $auth_action challenge;
         content_by_lua_file lua/handlers/auth.lua;
-        add_header 'Access-Control-Allow-Origin' $http_origin always;
+        add_header 'Access-Control-Allow-Origin' $netget_cors_origin always;
         add_header 'Access-Control-Allow-Credentials' 'true' always;
         add_header 'Access-Control-Allow-Methods' 'GET, OPTIONS' always;
         add_header 'Access-Control-Allow-Headers' 'Content-Type' always;
@@ -928,7 +969,7 @@ ${viteAssetLocation}
         if ($request_method = OPTIONS) { return 204; }
         set $auth_action me_auth;
         content_by_lua_file lua/handlers/auth.lua;
-        add_header 'Access-Control-Allow-Origin' $http_origin always;
+        add_header 'Access-Control-Allow-Origin' $netget_cors_origin always;
         add_header 'Access-Control-Allow-Credentials' 'true' always;
         add_header 'Access-Control-Allow-Methods' 'POST, OPTIONS' always;
         add_header 'Access-Control-Allow-Headers' 'Content-Type' always;
@@ -940,7 +981,7 @@ ${viteAssetLocation}
         if ($request_method = OPTIONS) { return 204; }
         set $auth_action gateway_info;
         content_by_lua_file lua/handlers/auth.lua;
-        add_header 'Access-Control-Allow-Origin' $http_origin always;
+        add_header 'Access-Control-Allow-Origin' $netget_cors_origin always;
         add_header 'Access-Control-Allow-Methods' 'GET, OPTIONS' always;
         add_header 'Access-Control-Allow-Headers' 'Content-Type' always;
     }
@@ -949,7 +990,7 @@ ${viteAssetLocation}
     location /me/claim {
         if ($request_method = OPTIONS) { return 204; }
         content_by_lua_file lua/handlers/claim_identity.lua;
-        add_header 'Access-Control-Allow-Origin' $http_origin always;
+        add_header 'Access-Control-Allow-Origin' $netget_cors_origin always;
         add_header 'Access-Control-Allow-Credentials' 'true' always;
         add_header 'Access-Control-Allow-Methods' 'POST, OPTIONS' always;
         add_header 'Access-Control-Allow-Headers' 'Content-Type, X-Me-Proof' always;
@@ -972,7 +1013,7 @@ ${viteAssetLocation}
         if ($request_method = OPTIONS) { return 204; }
         set $auth_action gateway_claims;
         content_by_lua_file lua/handlers/auth.lua;
-        add_header 'Access-Control-Allow-Origin' $http_origin always;
+        add_header 'Access-Control-Allow-Origin' $netget_cors_origin always;
         add_header 'Access-Control-Allow-Methods' 'GET, OPTIONS' always;
         add_header 'Access-Control-Allow-Headers' 'Content-Type' always;
     }
@@ -991,7 +1032,7 @@ ${viteAssetLocation}
     # $NETGET_LUA_DIR lets logs.lua loadfile() middleware/me_sig.lua itself.
     location /logs {
         if ($request_method = OPTIONS) {
-            add_header 'Access-Control-Allow-Origin' $http_origin always;
+            add_header 'Access-Control-Allow-Origin' $netget_cors_origin always;
             add_header 'Access-Control-Allow-Credentials' 'true' always;
             add_header 'Access-Control-Allow-Methods' 'GET, OPTIONS' always;
             add_header 'Access-Control-Allow-Headers' 'Content-Type, X-Me-Proof' always;
@@ -1003,7 +1044,7 @@ ${viteAssetLocation}
         if ($http_sec_fetch_mode = "navigate") { rewrite ^ /index.html last; }
         set $NETGET_LUA_DIR "${layout.luaDir}";
         content_by_lua_file lua/handlers/logs.lua;
-        add_header 'Access-Control-Allow-Origin' $http_origin always;
+        add_header 'Access-Control-Allow-Origin' $netget_cors_origin always;
         add_header 'Access-Control-Allow-Credentials' 'true' always;
         add_header 'Access-Control-Allow-Methods' 'GET, OPTIONS' always;
         add_header 'Access-Control-Allow-Headers' 'Content-Type, X-Me-Proof' always;
@@ -1015,7 +1056,7 @@ ${viteAssetLocation}
     # ISO dates, its own scheme/port). CORS is the gateway's: a foreign origin is refused there, not allowed here.
     location = /gateway-identity {
         if ($request_method = OPTIONS) {
-            add_header 'Access-Control-Allow-Origin' $http_origin always;
+            add_header 'Access-Control-Allow-Origin' $netget_cors_origin always;
             add_header 'Access-Control-Allow-Methods' 'GET, OPTIONS' always;
             add_header 'Access-Control-Allow-Headers' 'Content-Type' always;
             return 204;
@@ -1033,7 +1074,7 @@ ${proxyHeaders}
         set $NETGET_CLI_BIN "${netgetCliBin}";
         set $openresty_action status;
         content_by_lua_file lua/handlers/openresty.lua;
-        add_header 'Access-Control-Allow-Origin' $http_origin always;
+        add_header 'Access-Control-Allow-Origin' $netget_cors_origin always;
         add_header 'Access-Control-Allow-Credentials' 'true' always;
         add_header 'Access-Control-Allow-Methods' 'GET, OPTIONS' always;
         add_header 'Access-Control-Allow-Headers' 'Content-Type, Authorization' always;
@@ -1045,7 +1086,7 @@ ${controlActionGate}
         set $NETGET_CLI_BIN "${netgetCliBin}";
         set $openresty_action restart;
         content_by_lua_file lua/handlers/openresty.lua;
-        add_header 'Access-Control-Allow-Origin' $http_origin always;
+        add_header 'Access-Control-Allow-Origin' $netget_cors_origin always;
         add_header 'Access-Control-Allow-Credentials' 'true' always;
         add_header 'Access-Control-Allow-Methods' 'POST, OPTIONS' always;
         add_header 'Access-Control-Allow-Headers' 'Content-Type, X-Me-Proof' always;
@@ -1057,7 +1098,7 @@ ${controlActionGate}
         set $NETGET_CLI_BIN "${netgetCliBin}";
         set $openresty_action stop;
         content_by_lua_file lua/handlers/openresty.lua;
-        add_header 'Access-Control-Allow-Origin' $http_origin always;
+        add_header 'Access-Control-Allow-Origin' $netget_cors_origin always;
         add_header 'Access-Control-Allow-Credentials' 'true' always;
         add_header 'Access-Control-Allow-Methods' 'POST, OPTIONS' always;
         add_header 'Access-Control-Allow-Headers' 'Content-Type, X-Me-Proof' always;
@@ -1074,7 +1115,7 @@ ${controlActionGate}
         set $NETGET_CLI_BIN "${netgetCliBin}";
         set $dev_server_action status;
         content_by_lua_file lua/handlers/dev_server.lua;
-        add_header 'Access-Control-Allow-Origin' $http_origin always;
+        add_header 'Access-Control-Allow-Origin' $netget_cors_origin always;
         add_header 'Access-Control-Allow-Credentials' 'true' always;
         add_header 'Access-Control-Allow-Methods' 'GET, OPTIONS' always;
         add_header 'Access-Control-Allow-Headers' 'Content-Type, Authorization' always;
@@ -1086,7 +1127,7 @@ ${controlActionGate}
         set $NETGET_CLI_BIN "${netgetCliBin}";
         set $dev_server_action start;
         content_by_lua_file lua/handlers/dev_server.lua;
-        add_header 'Access-Control-Allow-Origin' $http_origin always;
+        add_header 'Access-Control-Allow-Origin' $netget_cors_origin always;
         add_header 'Access-Control-Allow-Credentials' 'true' always;
         add_header 'Access-Control-Allow-Methods' 'POST, OPTIONS' always;
         add_header 'Access-Control-Allow-Headers' 'Content-Type, X-Me-Proof' always;
@@ -1098,7 +1139,7 @@ ${controlActionGate}
         set $NETGET_CLI_BIN "${netgetCliBin}";
         set $dev_server_action stop;
         content_by_lua_file lua/handlers/dev_server.lua;
-        add_header 'Access-Control-Allow-Origin' $http_origin always;
+        add_header 'Access-Control-Allow-Origin' $netget_cors_origin always;
         add_header 'Access-Control-Allow-Credentials' 'true' always;
         add_header 'Access-Control-Allow-Methods' 'POST, OPTIONS' always;
         add_header 'Access-Control-Allow-Headers' 'Content-Type, X-Me-Proof' always;
@@ -1112,7 +1153,7 @@ ${controlActionGate}
         if ($http_accept ~* "text/html") { rewrite ^ /index.html last; }
         set $apps_action list;
         content_by_lua_file lua/handlers/apps.lua;
-        add_header 'Access-Control-Allow-Origin' $http_origin always;
+        add_header 'Access-Control-Allow-Origin' $netget_cors_origin always;
         add_header 'Access-Control-Allow-Credentials' 'true' always;
         add_header 'Access-Control-Allow-Methods' 'GET, OPTIONS' always;
         add_header 'Access-Control-Allow-Headers' 'Content-Type, Authorization' always;
@@ -1123,7 +1164,7 @@ ${controlActionGate}
         if ($request_method = OPTIONS) { return 204; }
         set $apps_action report;
         content_by_lua_file lua/handlers/apps.lua;
-        add_header 'Access-Control-Allow-Origin' $http_origin always;
+        add_header 'Access-Control-Allow-Origin' $netget_cors_origin always;
         add_header 'Access-Control-Allow-Credentials' 'true' always;
         add_header 'Access-Control-Allow-Methods' 'POST, OPTIONS' always;
         add_header 'Access-Control-Allow-Headers' 'Content-Type, Authorization' always;
@@ -1134,7 +1175,7 @@ ${controlActionGate}
         if ($request_method = OPTIONS) { return 204; }
         set $apps_action release;
         content_by_lua_file lua/handlers/apps.lua;
-        add_header 'Access-Control-Allow-Origin' $http_origin always;
+        add_header 'Access-Control-Allow-Origin' $netget_cors_origin always;
         add_header 'Access-Control-Allow-Credentials' 'true' always;
         add_header 'Access-Control-Allow-Methods' 'POST, OPTIONS' always;
         add_header 'Access-Control-Allow-Headers' 'Content-Type, Authorization' always;
@@ -1156,7 +1197,7 @@ ${controlActionGate}
         if ($request_method = OPTIONS) { return 204; }
         set $apps_action restart_all;
         content_by_lua_file lua/handlers/apps.lua;
-        add_header 'Access-Control-Allow-Origin' $http_origin always;
+        add_header 'Access-Control-Allow-Origin' $netget_cors_origin always;
         add_header 'Access-Control-Allow-Credentials' 'true' always;
         add_header 'Access-Control-Allow-Methods' 'POST, OPTIONS' always;
         add_header 'Access-Control-Allow-Headers' 'Content-Type, X-Me-Proof' always;
@@ -1168,7 +1209,7 @@ ${controlActionGate}
         if ($request_method = OPTIONS) { return 204; }
         set $apps_action catalog_list;
         content_by_lua_file lua/handlers/apps.lua;
-        add_header 'Access-Control-Allow-Origin' $http_origin always;
+        add_header 'Access-Control-Allow-Origin' $netget_cors_origin always;
         add_header 'Access-Control-Allow-Credentials' 'true' always;
         add_header 'Access-Control-Allow-Methods' 'GET, OPTIONS' always;
         add_header 'Access-Control-Allow-Headers' 'Content-Type, Authorization' always;
@@ -1193,7 +1234,7 @@ ${controlActionGate}
 ${controlActionGate}
         set $apps_action catalog_upsert;
         content_by_lua_file lua/handlers/apps.lua;
-        add_header 'Access-Control-Allow-Origin' $http_origin always;
+        add_header 'Access-Control-Allow-Origin' $netget_cors_origin always;
         add_header 'Access-Control-Allow-Credentials' 'true' always;
         add_header 'Access-Control-Allow-Methods' 'POST, OPTIONS' always;
         add_header 'Access-Control-Allow-Headers' 'Content-Type, X-Me-Proof' always;
@@ -1204,7 +1245,7 @@ ${controlActionGate}
 ${controlActionGate}
         set $apps_action catalog_delete;
         content_by_lua_file lua/handlers/apps.lua;
-        add_header 'Access-Control-Allow-Origin' $http_origin always;
+        add_header 'Access-Control-Allow-Origin' $netget_cors_origin always;
         add_header 'Access-Control-Allow-Credentials' 'true' always;
         add_header 'Access-Control-Allow-Methods' 'POST, OPTIONS' always;
         add_header 'Access-Control-Allow-Headers' 'Content-Type, X-Me-Proof' always;
@@ -1215,7 +1256,7 @@ ${controlActionGate}
 ${controlActionGate}
         set $apps_action catalog_spawn;
         content_by_lua_file lua/handlers/apps.lua;
-        add_header 'Access-Control-Allow-Origin' $http_origin always;
+        add_header 'Access-Control-Allow-Origin' $netget_cors_origin always;
         add_header 'Access-Control-Allow-Credentials' 'true' always;
         add_header 'Access-Control-Allow-Methods' 'POST, OPTIONS' always;
         add_header 'Access-Control-Allow-Headers' 'Content-Type, X-Me-Proof' always;
@@ -1246,7 +1287,7 @@ ${doorEntryLocation}
         # below that repeats this pattern, not introduced here, just not
         # copied forward onto this new route.
         if ($request_method = OPTIONS) {
-            add_header 'Access-Control-Allow-Origin' $http_origin always;
+            add_header 'Access-Control-Allow-Origin' $netget_cors_origin always;
             add_header 'Access-Control-Allow-Methods' 'GET, OPTIONS' always;
             add_header 'Access-Control-Allow-Headers' 'Content-Type' always;
             return 204;
@@ -1258,7 +1299,7 @@ ${proxyHeaders}
     # The apps declared in the tree (docs/AppsInTheTree.md) -- same forward-only pattern as /main-server-namespace.
     location = /apps-tree {
         if ($request_method = OPTIONS) {
-            add_header 'Access-Control-Allow-Origin' $http_origin always;
+            add_header 'Access-Control-Allow-Origin' $netget_cors_origin always;
             add_header 'Access-Control-Allow-Methods' 'GET, OPTIONS' always;
             add_header 'Access-Control-Allow-Headers' 'Content-Type, Authorization' always;
             return 204;
@@ -1270,7 +1311,7 @@ ${proxyHeaders}
     # The root's users and their apps (docs/AppsInTheTree.md step 6) -- same forward-only pattern.
     location = /apps-users {
         if ($request_method = OPTIONS) {
-            add_header 'Access-Control-Allow-Origin' $http_origin always;
+            add_header 'Access-Control-Allow-Origin' $netget_cors_origin always;
             add_header 'Access-Control-Allow-Methods' 'GET, OPTIONS' always;
             add_header 'Access-Control-Allow-Headers' 'Content-Type, Authorization' always;
             return 204;
@@ -1292,7 +1333,7 @@ ${proxyHeaders}
     # does for every other proxied Express route.
     location = /setup/verify-code {
         if ($request_method = OPTIONS) {
-            add_header 'Access-Control-Allow-Origin' $http_origin always;
+            add_header 'Access-Control-Allow-Origin' $netget_cors_origin always;
             add_header 'Access-Control-Allow-Methods' 'POST, OPTIONS' always;
             add_header 'Access-Control-Allow-Headers' 'Content-Type' always;
             return 204;
@@ -1303,7 +1344,7 @@ ${proxyHeaders}
 
     location = /setup/challenge {
         if ($request_method = OPTIONS) {
-            add_header 'Access-Control-Allow-Origin' $http_origin always;
+            add_header 'Access-Control-Allow-Origin' $netget_cors_origin always;
             add_header 'Access-Control-Allow-Methods' 'POST, OPTIONS' always;
             add_header 'Access-Control-Allow-Headers' 'Content-Type' always;
             return 204;
@@ -1314,7 +1355,7 @@ ${proxyHeaders}
 
     location = /setup/claim {
         if ($request_method = OPTIONS) {
-            add_header 'Access-Control-Allow-Origin' $http_origin always;
+            add_header 'Access-Control-Allow-Origin' $netget_cors_origin always;
             add_header 'Access-Control-Allow-Methods' 'POST, OPTIONS' always;
             add_header 'Access-Control-Allow-Headers' 'Content-Type' always;
             return 204;
@@ -1330,7 +1371,7 @@ ${proxyHeaders}
     # static-file location's bare 405, confirmed live the same way.
     location = /setup/verify-callback {
         if ($request_method = OPTIONS) {
-            add_header 'Access-Control-Allow-Origin' $http_origin always;
+            add_header 'Access-Control-Allow-Origin' $netget_cors_origin always;
             add_header 'Access-Control-Allow-Methods' 'POST, OPTIONS' always;
             add_header 'Access-Control-Allow-Headers' 'Content-Type' always;
             return 204;
@@ -1344,7 +1385,7 @@ ${proxyHeaders}
     # (backend/routes/connect.js -> connectCheckAuth.ts). Read-only. The v1 /check-auth above is unchanged.
     location = /connect/check-auth {
         if ($request_method = OPTIONS) {
-            add_header 'Access-Control-Allow-Origin' $http_origin always;
+            add_header 'Access-Control-Allow-Origin' $netget_cors_origin always;
             add_header 'Access-Control-Allow-Methods' 'GET, OPTIONS' always;
             add_header 'Access-Control-Allow-Headers' 'Content-Type, X-Me-Proof' always;
             return 204;
@@ -1362,24 +1403,24 @@ ${proxyHeaders}
     # the same way.
     location = /admin-session/challenge {
         if ($request_method = OPTIONS) {
-            add_header 'Access-Control-Allow-Origin' $http_origin always;
+            add_header 'Access-Control-Allow-Origin' $netget_cors_origin always;
             add_header 'Access-Control-Allow-Methods' 'POST, OPTIONS' always;
             add_header 'Access-Control-Allow-Headers' 'Content-Type' always;
             return 204;
         }
-        add_header 'Access-Control-Allow-Origin' $http_origin always;
+        add_header 'Access-Control-Allow-Origin' $netget_cors_origin always;
         proxy_pass ${gatewayUpstream}/admin-session/challenge;
 ${proxyHeaders}
     }
 
     location = /admin-session/verify {
         if ($request_method = OPTIONS) {
-            add_header 'Access-Control-Allow-Origin' $http_origin always;
+            add_header 'Access-Control-Allow-Origin' $netget_cors_origin always;
             add_header 'Access-Control-Allow-Methods' 'POST, OPTIONS' always;
             add_header 'Access-Control-Allow-Headers' 'Content-Type' always;
             return 204;
         }
-        add_header 'Access-Control-Allow-Origin' $http_origin always;
+        add_header 'Access-Control-Allow-Origin' $netget_cors_origin always;
         proxy_pass ${gatewayUpstream}/admin-session/verify;
 ${proxyHeaders}
     }
@@ -1391,7 +1432,7 @@ ${proxyHeaders}
         if ($request_method = OPTIONS) { return 204; }
         set $surface_resolution_action entrypoints;
         content_by_lua_file lua/handlers/surface_resolution.lua;
-        add_header 'Access-Control-Allow-Origin' $http_origin always;
+        add_header 'Access-Control-Allow-Origin' $netget_cors_origin always;
         add_header 'Access-Control-Allow-Methods' 'GET, OPTIONS' always;
         add_header 'Access-Control-Allow-Headers' 'Content-Type' always;
     }
@@ -1420,7 +1461,7 @@ ${proxyHeaders}
         # branch double-sends Access-Control-Allow-Origin (proxy.js's cors()
         # middleware already sets it) and browsers reject the response.
         if ($request_method = OPTIONS) {
-            add_header 'Access-Control-Allow-Origin' $http_origin always;
+            add_header 'Access-Control-Allow-Origin' $netget_cors_origin always;
             add_header 'Access-Control-Allow-Credentials' 'true' always;
             add_header 'Access-Control-Allow-Methods' 'GET, POST, PUT, DELETE, OPTIONS' always;
             add_header 'Access-Control-Allow-Headers' 'Content-Type, Authorization' always;
@@ -1436,7 +1477,7 @@ ${proxyHeaders}
         # above for why (duplicate Access-Control-Allow-Origin on the proxied
         # response otherwise).
         if ($request_method = OPTIONS) {
-            add_header 'Access-Control-Allow-Origin' $http_origin always;
+            add_header 'Access-Control-Allow-Origin' $netget_cors_origin always;
             add_header 'Access-Control-Allow-Credentials' 'true' always;
             add_header 'Access-Control-Allow-Methods' 'GET, POST, PUT, DELETE, OPTIONS' always;
             add_header 'Access-Control-Allow-Headers' 'Content-Type, Authorization' always;
@@ -1452,7 +1493,7 @@ ${operatorOnly}
         # above for why (duplicate Access-Control-Allow-Origin on the proxied
         # response otherwise).
         if ($request_method = OPTIONS) {
-            add_header 'Access-Control-Allow-Origin' $http_origin always;
+            add_header 'Access-Control-Allow-Origin' $netget_cors_origin always;
             add_header 'Access-Control-Allow-Credentials' 'true' always;
             add_header 'Access-Control-Allow-Methods' 'GET, POST, PUT, DELETE, OPTIONS' always;
             add_header 'Access-Control-Allow-Headers' 'Content-Type, Authorization' always;
@@ -1468,7 +1509,7 @@ ${operatorOnly}
         # above for why (duplicate Access-Control-Allow-Origin on the proxied
         # response otherwise).
         if ($request_method = OPTIONS) {
-            add_header 'Access-Control-Allow-Origin' $http_origin always;
+            add_header 'Access-Control-Allow-Origin' $netget_cors_origin always;
             add_header 'Access-Control-Allow-Credentials' 'true' always;
             add_header 'Access-Control-Allow-Methods' 'GET, POST, PUT, DELETE, OPTIONS' always;
             add_header 'Access-Control-Allow-Headers' 'Content-Type, Authorization' always;
@@ -1484,7 +1525,7 @@ ${operatorOnly}
         # above for why (duplicate Access-Control-Allow-Origin on the proxied
         # response otherwise).
         if ($request_method = OPTIONS) {
-            add_header 'Access-Control-Allow-Origin' $http_origin always;
+            add_header 'Access-Control-Allow-Origin' $netget_cors_origin always;
             add_header 'Access-Control-Allow-Credentials' 'true' always;
             add_header 'Access-Control-Allow-Methods' 'GET, POST, PUT, DELETE, OPTIONS' always;
             add_header 'Access-Control-Allow-Headers' 'Content-Type, Authorization' always;
@@ -1510,7 +1551,7 @@ ${operatorOnly}
         # above for why (duplicate Access-Control-Allow-Origin on the proxied
         # response otherwise).
         if ($request_method = OPTIONS) {
-            add_header 'Access-Control-Allow-Origin' $http_origin always;
+            add_header 'Access-Control-Allow-Origin' $netget_cors_origin always;
             add_header 'Access-Control-Allow-Credentials' 'true' always;
             add_header 'Access-Control-Allow-Methods' 'POST, OPTIONS' always;
             add_header 'Access-Control-Allow-Headers' 'Content-Type, X-Me-Proof' always;
@@ -1554,7 +1595,7 @@ ${operatorOnly}
         # above for why (duplicate Access-Control-Allow-Origin on the proxied
         # response otherwise).
         if ($request_method = OPTIONS) {
-            add_header 'Access-Control-Allow-Origin' $http_origin always;
+            add_header 'Access-Control-Allow-Origin' $netget_cors_origin always;
             add_header 'Access-Control-Allow-Credentials' 'true' always;
             add_header 'Access-Control-Allow-Methods' 'GET, POST, PUT, DELETE, OPTIONS' always;
             add_header 'Access-Control-Allow-Headers' 'Content-Type, Authorization' always;
@@ -1576,7 +1617,7 @@ ${proxyHeaders}
         # above for why (duplicate Access-Control-Allow-Origin on the proxied
         # response otherwise).
         if ($request_method = OPTIONS) {
-            add_header 'Access-Control-Allow-Origin' $http_origin always;
+            add_header 'Access-Control-Allow-Origin' $netget_cors_origin always;
             add_header 'Access-Control-Allow-Credentials' 'true' always;
             add_header 'Access-Control-Allow-Methods' 'GET, POST, PUT, DELETE, OPTIONS' always;
             add_header 'Access-Control-Allow-Headers' 'Content-Type, Authorization' always;
@@ -1591,7 +1632,7 @@ ${proxyHeaders}
         # above for why (duplicate Access-Control-Allow-Origin on the proxied
         # response otherwise).
         if ($request_method = OPTIONS) {
-            add_header 'Access-Control-Allow-Origin' $http_origin always;
+            add_header 'Access-Control-Allow-Origin' $netget_cors_origin always;
             add_header 'Access-Control-Allow-Credentials' 'true' always;
             add_header 'Access-Control-Allow-Methods' 'GET, POST, PUT, DELETE, OPTIONS' always;
             add_header 'Access-Control-Allow-Headers' 'Content-Type, Authorization' always;
@@ -1612,7 +1653,7 @@ ${proxyHeaders}
         # above for why (duplicate Access-Control-Allow-Origin on the proxied
         # response otherwise).
         if ($request_method = OPTIONS) {
-            add_header 'Access-Control-Allow-Origin' $http_origin always;
+            add_header 'Access-Control-Allow-Origin' $netget_cors_origin always;
             add_header 'Access-Control-Allow-Credentials' 'true' always;
             add_header 'Access-Control-Allow-Methods' 'GET, OPTIONS' always;
             add_header 'Access-Control-Allow-Headers' 'Content-Type, Authorization' always;
@@ -1638,7 +1679,7 @@ ${proxyHeaders}
         # above for why (duplicate Access-Control-Allow-Origin on the proxied
         # response otherwise).
         if ($request_method = OPTIONS) {
-            add_header 'Access-Control-Allow-Origin' $http_origin always;
+            add_header 'Access-Control-Allow-Origin' $netget_cors_origin always;
             add_header 'Access-Control-Allow-Credentials' 'true' always;
             add_header 'Access-Control-Allow-Methods' 'GET, OPTIONS' always;
             add_header 'Access-Control-Allow-Headers' 'Content-Type, Authorization' always;
@@ -1654,7 +1695,7 @@ ${proxyHeaders}
         if ($request_method = OPTIONS) { return 204; }
         set $misc_action healthcheck;
         content_by_lua_file lua/handlers/misc.lua;
-        add_header 'Access-Control-Allow-Origin' $http_origin always;
+        add_header 'Access-Control-Allow-Origin' $netget_cors_origin always;
         add_header 'Access-Control-Allow-Credentials' 'true' always;
         add_header 'Access-Control-Allow-Methods' 'GET, POST, PUT, DELETE, OPTIONS' always;
         add_header 'Access-Control-Allow-Headers' 'Content-Type, Authorization' always;
@@ -1664,7 +1705,7 @@ ${proxyHeaders}
         if ($request_method = OPTIONS) { return 204; }
         set $misc_action ip_info;
         content_by_lua_file lua/handlers/misc.lua;
-        add_header 'Access-Control-Allow-Origin' $http_origin always;
+        add_header 'Access-Control-Allow-Origin' $netget_cors_origin always;
         add_header 'Access-Control-Allow-Credentials' 'true' always;
         add_header 'Access-Control-Allow-Methods' 'GET, POST, PUT, DELETE, OPTIONS' always;
         add_header 'Access-Control-Allow-Headers' 'Content-Type, Authorization' always;
@@ -1674,7 +1715,7 @@ ${proxyHeaders}
         if ($request_method = OPTIONS) { return 204; }
         set $misc_action port_info;
         content_by_lua_file lua/handlers/misc.lua;
-        add_header 'Access-Control-Allow-Origin' $http_origin always;
+        add_header 'Access-Control-Allow-Origin' $netget_cors_origin always;
         add_header 'Access-Control-Allow-Credentials' 'true' always;
         add_header 'Access-Control-Allow-Methods' 'GET, POST, PUT, DELETE, OPTIONS' always;
         add_header 'Access-Control-Allow-Headers' 'Content-Type, Authorization' always;
@@ -1936,6 +1977,9 @@ log_format netget_access '$remote_addr - - [$time_local] "$request" $status $bod
         default "";
         ""      "no-store";
     }
+
+    # Which origins may read these answers: corsOriginMapBlock() (docs/MachineAndNamespace.md §3).
+${corsOriginMapBlock({ hostNames: [machineHostnameLower, localIP, publicIP], extraOrigins: xConfigData.corsOrigins })}
 
 ${namespaceSurfaceBlock}
 ${nrpHandleBlock}

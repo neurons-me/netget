@@ -57,6 +57,8 @@ assert.ok(connStart > setIdx && errStart > connStart);
 const doorConnection = `    set $door_connection_target "";\n    set $door_connection_prefix "";\n${block(connStart)}\n${block(errStart)}`;
 const meshError = block(conf.indexOf('location @mesh_gateway_error {'));
 const cacheMap = (conf.match(/map \$upstream_http_cache_control \$netget_default_cache_control \{[\s\S]*?\n    \}/) ?? [''])[0];
+// The http-level map that decides which origins may read the answers (corsOriginMapBlock): the copied locations use it.
+const corsMap = (conf.match(/map \$http_origin \$netget_cors_origin \{[\s\S]*?\n    \}/) ?? [''])[0];
 // every server block that has @mesh_gateway_error has the door connection locations
 assert.equal(
   (conf.match(/location @mesh_gateway_error \{/g) ?? []).length,
@@ -144,6 +146,7 @@ http {
     access_log off;
     lua_package_path "${luaRoot}/?.lua;;";
 ${cacheMap}
+${corsMap}
     server {
         listen 127.0.0.1:${nginxPort};
 ${lanIp ? `        listen ${lanIp}:${nginxPort};` : ''}

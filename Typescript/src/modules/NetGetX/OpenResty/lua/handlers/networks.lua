@@ -5,8 +5,13 @@ local db = require('lib.networks_db')
 local operator = require('lib.operator_access')
 
 ngx.header.content_type = 'application/json; charset=utf-8'
-ngx.header['Access-Control-Allow-Origin'] = ngx.var.http_origin or '*'
-ngx.header['Access-Control-Allow-Credentials'] = 'true'
+-- Only an origin the gateway lets read its answers ($netget_cors_origin, corsOriginMapBlock in setNginxConfigRoutes.ts);
+-- any other page gets no header, so the browser keeps the answer from it.
+local cors_origin = ngx.var.netget_cors_origin
+if cors_origin and cors_origin ~= '' then
+  ngx.header['Access-Control-Allow-Origin'] = cors_origin
+  ngx.header['Access-Control-Allow-Credentials'] = 'true'
+end
 
 -- All of /networks is local-only (lib/operator_access.lua's own reasoning:
 -- a Host header or "it arrived over http" proves nothing about the caller).

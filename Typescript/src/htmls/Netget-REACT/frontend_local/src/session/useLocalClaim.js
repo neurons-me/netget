@@ -1,13 +1,15 @@
 // useLocalClaim.js -- the QR.me's claim and standing on the machine's own door (127.0.0.1), driving gatewayConnect.js.
-// The page never signs in: the identity agent (its own origin, identityAgentUrl) signs each step, in a window that must
-// open inside a click -- so every agent step starts synchronously from one (onConnect, standing.action, a button).
+// This page is the door of its root (localhost), so an identity under that root (`suign.localhost`) signs in HERE: the
+// card's Username + Secret, the .me derived in the page, nothing stored (identityConnect signHere). Every step after that
+// is signed by the page itself (this.gui createPageSigner: a key derived from that .me, in its keychain), no window.
+// The identity agent's window (identityAgentUrl) is for an identity from elsewhere, not this root's own.
 //
-//   no owner yet -> install code (netget claim printed it) -> prepareClaim (network only) -> "Sign the claim" (agent)
-//                   -> commitClaim -> "Check my standing" (agent) -> askStanding
-//   an owner     -> the QR's connect (agent) -> askStanding
+//   no owner yet -> sign in on the card -> install code (netget claim printed it) -> prepareClaim (network only)
+//                   -> "Sign the claim" (page) -> commitClaim -> askStanding (page)
+//   an owner     -> sign in on the card -> askStanding (page)
 // Then, only for the owner (or the explicit runtimes grant): root/ (LocalRootPanel.jsx).
 import { createElement, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { requestOperation } from 'this.gui/react';
+import { createPageSigner, requestOperation } from 'this.gui/react';
 import {
   askLocalRuntimes, askStanding, claimRoot, commitClaim, connectStep, doorLine, explainClaimError, localClaimNamespace,
   mayReadRuntimes, prepareClaim, usersUnderRoot,
@@ -22,6 +24,8 @@ const RUNTIME_ERRORS = {
 function say(error) {
   const msg = String((error && error.message) || error || '');
   if (msg === 'AGENT_ORIGIN_INVALID') return 'The identity agent is not configured (VITE_IDENTITY_AGENT_ORIGIN): it must be another origin than this page.';
+  if (msg === 'page signer: KEYCHAIN_HAS_OTHER_KEYS') return 'This .me already has keys in its keychain here; the page cannot add its own. Sign with a key you already hold (your .me agent).';
+  if (msg.startsWith('page signer: ')) return 'This page could not sign for you (' + msg.slice('page signer: '.length) + ').';
   if (msg.startsWith('identity agent: ')) return 'The identity agent did not answer (' + msg.slice('identity agent: '.length) + ').';
   if (msg.startsWith('RUNTIMES_REFUSED:')) { const c = msg.slice('RUNTIMES_REFUSED:'.length); return RUNTIME_ERRORS[c] || 'The gateway refused: ' + c; }
   return explainClaimError(error) || msg || 'Something went wrong.';
@@ -42,6 +46,14 @@ export function useLocalClaim({ entry, enabled, transportOrigin, env = {} }) {
   const transports = useMemo(() => localClaimTransports({
     origin, fetchImpl: (...a) => fetch(...a), agentUrl: config.agentUrl, requestOperation,
   }), [origin, config.agentUrl]);
+
+  // Signed in on the card (identityConnect.onSignedIn): the page signs every step as that .me, no agent window.
+  const [pageSession, setPageSession] = useState(null);
+  const pageSessionRef = useRef(null);
+  pageSessionRef.current = pageSession;
+  const pageSigner = useMemo(() => (pageSession ? createPageSigner({ session: pageSession, origin }) : null), [pageSession, origin]);
+  const steps = useMemo(() => (pageSigner ? { ...transports, agent: (op) => pageSigner.agent(op) } : transports), [transports, pageSigner]);
+  const signing = pageSigner ? 'page' : config.agentUrl ? 'agent' : null;
 
   const [step, setStep] = useState(null); // null (asking) | 'claim' | 'check-auth'
   const [signer, setSigner] = useState(null);
@@ -65,6 +77,8 @@ export function useLocalClaim({ entry, enabled, transportOrigin, env = {} }) {
   }, [enabled, transports]);
 
   const onNamespaceChange = useCallback((ctx) => {
+    // Signed in on the card: the session says who signs, not the (now empty) Username field.
+    if (pageSessionRef.current) return;
     let next = null;
     try { next = ctx && ctx.identity ? localClaimNamespace(ctx.identity, root) : null; } catch { next = null; }
     if (next === signerRef.current) return;
@@ -85,12 +99,34 @@ export function useLocalClaim({ entry, enabled, transportOrigin, env = {} }) {
   }, []);
 
   const checkStanding = useCallback((who) => {
-    if (!config.agentUrl) { setError(say(config.error)); return; }
-    run('Approve in your .me agent\'s window…', () => askStanding({ signer: who, origin, transports, root }), (answer) => setStanding(answer));
-  }, [config, origin, transports, root, run]);
+    if (!signing) { setError(say(config.error)); return; }
+    run(signing === 'page' ? 'Checking your standing…' : 'Approve in your .me agent\'s window…', () => askStanding({ signer: who, origin, transports: steps, root }), (answer) => setStanding(answer));
+  }, [config, signing, origin, steps, root, run]);
+
+  // Signed in on the card: the signer is that session's own namespace (it must be <user>.<this root>).
+  const onSignedIn = useCallback((session) => {
+    let who = null;
+    if (session) {
+      try { who = localClaimNamespace(String(session.semanticNamespace).split('.')[0], root); } catch { who = null; }
+      if (who !== String(session.semanticNamespace).toLowerCase()) who = null;
+    }
+    pageSessionRef.current = who ? session : null;
+    setPageSession(who ? session : null);
+    signerRef.current = who; setSigner(who);
+    setPrepared(null); setStanding(null); setRuntimes(null);
+    setError(session && !who ? 'This page signs only for identities under ' + root + '.' : null);
+  }, [root]);
+
+  // With the page signing, the standing needs no click (no window to open): ask it once the identity is known.
+  useEffect(() => {
+    if (!enabled || !pageSigner || !signer || step !== 'check-auth' || standing || busy || error) return;
+    checkStanding(signer);
+  }, [enabled, pageSigner, signer, step, standing, busy, error, checkStanding]);
 
   const identityConnect = useMemo(() => (enabled ? {
     busy,
+    signHere: true,
+    onSignedIn,
     label: step === 'claim' ? 'Claim this gateway with your .me' : 'Connect with your .me',
     onConnect: (ctx) => {
       let who;
@@ -99,7 +135,7 @@ export function useLocalClaim({ entry, enabled, transportOrigin, env = {} }) {
       if (step === 'check-auth') checkStanding(who);
       else setError(null); // claim: the install code comes first (under the QR)
     },
-  } : undefined), [enabled, busy, step, root, checkStanding]);
+  } : undefined), [enabled, busy, step, root, checkStanding, onSignedIn]);
 
   const prepare = useCallback(() => {
     if (!signer) { setError('Type your username on the QR first (for example ana).'); return; }
@@ -110,16 +146,16 @@ export function useLocalClaim({ entry, enabled, transportOrigin, env = {} }) {
   }, [signer, setupCode, origin, transports, root, run]);
 
   const signClaim = useCallback(() => {
-    if (!config.agentUrl) { setError(say(config.error)); return; }
-    run('Approve the claim in your .me agent\'s window…', () => commitClaim({ prepared, transports }), () => { setPrepared(null); setStep('check-auth'); });
-  }, [config, prepared, transports, run]);
+    if (!signing) { setError(say(config.error)); return; }
+    run(signing === 'page' ? 'Signing the claim…' : 'Approve the claim in your .me agent\'s window…', () => commitClaim({ prepared, transports: steps }), () => { setPrepared(null); setStep('check-auth'); });
+  }, [config, signing, prepared, steps, run]);
 
   const owner = Boolean(standing && mayReadRuntimes(standing.standing));
 
   const refreshRuntimes = useCallback(() => {
-    if (!signer || !config.agentUrl) return;
-    run('Approve reading this installation\'s runtimes…', () => askLocalRuntimes({ signer, origin, transports, root }), (view) => setRuntimes(view));
-  }, [signer, config.agentUrl, origin, transports, root, run]);
+    if (!signer || !signing) return;
+    run(signing === 'page' ? 'Reading this installation\'s runtimes…' : 'Approve reading this installation\'s runtimes…', () => askLocalRuntimes({ signer, origin, transports: steps, root }), (view) => setRuntimes(view));
+  }, [signer, signing, origin, steps, root, run]);
 
   // The root's users: public (its monad's directory), read once the owner is known; no agent window.
   useEffect(() => {

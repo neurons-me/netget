@@ -1,5 +1,17 @@
 # One entry for every door, one document, permissions declared on the parts
 
+> **2026-12-17 — the machine's door signs in HERE, no window.** An identity under the page's own root (`suign.localhost` on
+> `https://localhost`) signs in on the QR.me card itself (Username + Secret, the .me derived in the page, nothing stored:
+> `identityConnect.signHere`). Every later step (the claim, `/connect/check-auth`, `/connect/local-runtimes`) is signed by
+> the page: this.gui `agent/pageSigner.ts` `createPageSigner` derives one Ed25519 key from that .me (the same key every
+> time), registers it once in the namespace's keychain through the root (the keychain's bootstrap path), and signs the
+> same me-proof/2 the agent signs, with the same checks. netget verifies it unchanged (claim: the keychain key; reads:
+> the key anchored at the claim). The identity agent's window is for an identity from elsewhere (`suign.cleaker.me` on
+> localhost), not this root's own; that path is not wired on the machine's door yet. Limit: the root may add a key only
+> while the keychain is empty, so a .me whose keychain already holds another key gets `KEYCHAIN_HAS_OTHER_KEYS`, in words.
+> Test: `tests/gateway-local-claim-page.test.ts` (needs monad ≥ 3.1.0 like the agent test: `NETGET_TEST_MONAD_AI`).
+> The note below (2026-12-16) describes the agent-signed flow this replaced on the machine's door.
+
 > **2026-12-16 — claims of the form `<username>.localhost @ 127.0.0.1`.** The identity agent signs, the page carries:
 > `session/gatewayConnect.js` `prepareClaim` (install code + challenge, no window) → `commitClaim` (the agent signs the admitted
 > call `netget.gateway.bootstrap`; `POST /setup/claim` with `{ state, v2 }`) → `askStanding` (the agent signs a read of

@@ -50,7 +50,7 @@
     } catch (e) {}
     document.documentElement.classList.add("gui-boot");
   </script>
-  <style>.material-symbols-rounded,.material-symbols-outlined,.material-icons{display:none!important} .gui-boot #static-landing{display:none} html.gui-on body{margin:0}
+  <style> .gui-boot #static-landing{display:none} html.gui-on body{margin:0}
     /* no-JS: the topbar path and the .doc-cards grid (the rest is the theme's me-theme.css) */
     html:not(.gui-on) .topnav{display:flex;gap:12px;margin-left:16px;font:600 13px/1 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
     html:not(.gui-on) .mepath{margin-left:auto;font:600 13px/1 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
@@ -71,7 +71,9 @@
   <!-- Pinned dependencies (jsDelivr, exact versions, Subresource Integrity), same as /.me/docs/ and /.me/Demos/. -->
   <script src="https://cdn.jsdelivr.net/npm/react@18.3.1/umd/react.production.min.js" integrity="sha384-DGyLxAyjq0f9SPpVevD6IgztCFlnMF6oW/XQGmfe+IsZ8TqEiDrcHkMLKI6fiB/Z" crossorigin="anonymous"></script>
   <script src="https://cdn.jsdelivr.net/npm/react-dom@18.3.1/umd/react-dom.production.min.js" integrity="sha384-gTGxhz21lVGYNMcdJOyq01Edg0jhn/c22nsx0kyqP0TxaV5WVdsSH1fSDUf5YJj1" crossorigin="anonymous"></script>
-  <script src="https://cdn.jsdelivr.net/npm/this.gui@4.3.0/dist/this.gui.umd.js" integrity="sha384-wZSWqOgarpDah0hINi5E+RSp2g3vUY0dacuRgUDextlT833ovzKYSzsBDCTMYSWV" crossorigin="anonymous"></script>
+  <!-- .GUI's icons (Material Symbols Rounded): the font its own components draw with (Cleaker's panel: close, QR settings) -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/this.gui@4.5.8/dist/material-symbols.css" integrity="sha384-dvUfVVY6nb2ef6F+dRTsSozZpefoOvMox4Ay4fQP86bSU+6yHovoYYKaRtwS+mca" crossorigin="anonymous" />
+  <script src="https://cdn.jsdelivr.net/npm/this.gui@4.5.8/dist/this.gui.umd.js" integrity="sha384-TG6AholXx6oQsLDp6UxwSTwNA/8qCaoqwfuuEK7jQUIeVeBtr0SUmZ8HUeFOEfwF" crossorigin="anonymous"></script>
 <link rel="stylesheet" href="/.me/assets/hiero.css">
 </head>
 <body>

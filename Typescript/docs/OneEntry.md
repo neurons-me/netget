@@ -89,7 +89,7 @@ still composed TWO documents by door, so an administrator could not reach Domain
   `bz.localhost`, each with its own session; 11 conditions): A (administrator) is offered Domains and Logs; selecting B with nobody signed in
   through it hides them and asks the gateway nothing; signing in through B keeps them hidden, and the gateway receives the real question,
   signed by B's identity, and does not recognize it; selecting A again finds its session still open and they return; B again hides them.
-* The recorrido scripts (rig, claims writer, the two journeys) are kept outside `/tmp`, in `~/.get/evidence/one-entry-capabilities-2026-10/`.
+* The recorrido scripts (rig, claims writer, the two journeys) are kept outside `/tmp`, in `(kept outside the repo)`.
 
 ## Integration candidate
 

@@ -1,6 +1,6 @@
 # Connect with Facebook
 
-How the "Connect with Facebook" button works, where the namespace's Facebook App ID lives, and what still has to happen before this can be deployed to the VM.
+How the "Connect with Facebook" button works, where the namespace's Facebook App ID lives, and what still has to happen before it is deployed.
 
 This is the operator and implementer note. The model for `keys.namespace` itself is in [NamespaceNetgetModel](./NamespaceNetgetModel.md) (section 3). The two-key design (the owner signs, the server opens) is in the monad's [Namespace-Keys](https://github.com/neurons-me/monad/blob/main/Typescript/typedocs/Namespace-Keys.md).
 
@@ -68,15 +68,13 @@ The exchange accepts a redirect URI only if it is on an exact origin+path allowl
 
 No wildcards, no other hosts, no query or hash. CORS echoes only those exact origins, never `*`. There is no rate limiter in the gateway today, so none was added.
 
-## Deploy is blocked until `keys.*` is reserved on the VM
+## Before a deploy
 
-Step 1 of [Namespace-Keys](https://github.com/neurons-me/monad/blob/main/Typescript/typedocs/Namespace-Keys.md) is in monad main (`292dbfaf`): an unclaimed namespace refuses writes to `keys` / `keys.*` (`KEYS_PATH_REQUIRES_CLAIM`); a claimed one needs the owner's signature. That reservation is **not on the VM yet** (the VM still runs monad `r20261108-3`). Until it is, anyone could write a fake public App ID at `keys.namespace.meta.app.id`.
+Step 1 of [Namespace-Keys](https://neurons-me.github.io/monad/Typescript/typedocs/Namespace-Keys.html) is in monad main (`292dbfaf`): an unclaimed namespace refuses writes to `keys` / `keys.*` (`KEYS_PATH_REQUIRES_CLAIM`); a claimed one needs the owner's signature. A gateway that mounts these routes must run against a monad that has this reservation; otherwise anyone could write a public App ID at `keys.namespace.meta.app.id`.
 
-This netget work stays local. It must not be deployed to the VM before that reservation is there.
+A deploy also needs the owner's approval, and:
 
-After the reservation is on the VM, a VM deploy still needs Sui's "sube", and:
-
-1. Sui types `META_APP_SECRET` herself on the exchange server (never in the repo, never logged). `META_APP_ID` is only the fallback if the tree has no public id yet.
+1. The owner types `META_APP_SECRET` on the exchange server (never in the repo, never logged). `META_APP_ID` is only the fallback if the tree has no public id yet.
 2. nginx on `cleaker.me` proxies `/oauth/facebook/*` and `/oauth/callback` to this gateway.
 3. The Redirect URI registered in the Meta app matches the allowlist exactly, typically `https://cleaker.me/oauth/callback`.
 
@@ -84,8 +82,8 @@ After the reservation is on the VM, a VM deploy still needs Sui's "sube", and:
 
 From [Namespace-Keys](https://github.com/neurons-me/monad/blob/main/Typescript/typedocs/Namespace-Keys.md):
 
-1. **Reserve `keys.*` in the monad** — done in code, not yet on the VM.
-2. **netget reads the public App ID and mounts the routes** — this document's step, in netget, local only.
+1. **Reserve `keys.*` in the monad** — done (monad main).
+2. **netget reads the public App ID and mounts the routes** — this document's step, in netget.
 3. **Claim the root `cleaker.me`.** Without a root claim, nobody can sign `keys.namespace.*`. Until then the root's keyring cannot be written, which is the point of step 1.
 4. **A server encryption key.** Ed25519 signs; encryption needs X25519, with its public half published so the owner's browser can encrypt to it.
 5. **The secret in the tree.** The owner's browser encrypts the App Secret to the server key and writes it signed; netget asks the monad to open it; `META_APP_SECRET` goes away.

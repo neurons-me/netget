@@ -64,7 +64,7 @@ Routing changes take effect immediately — *no restart needed:*
 ```json
 {
   "domains": {
-    "suis-macbook-air.local": { "type": "static", "root": "/Users/suign/.get/html" },
+    "my-laptop.local": { "type": "static", "root": "~/.get/html" },
     "other-service.local": { "type": "proxy",  "target": "127.0.0.1:8161" }
   }
 }

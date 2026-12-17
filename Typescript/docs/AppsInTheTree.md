@@ -20,7 +20,7 @@ Status: 2026-12-13. Step 1 (declare, read, route a file app by release) is built
 | process app (`vite`, `server`) | entry, title, monad | the process, its port, alive or not (`netget attach`, the registry) |
 | domain | type, target `app:<name>` | certificate, ACME email, generated nginx |
 
-`sitesDir` = `NETGET_SITES_DIR`, else `<NETGET_DATA_DIR>/sites` (on the VM: `/mnt/neuroverse/sites`).
+`sitesDir` = `NETGET_SITES_DIR`, else `<NETGET_DATA_DIR>/sites` (on the VM: `DATA_DISK/sites`).
 
 - **Who writes.** The owner of the node, with its own signature or an executor under its grant (monad
   `claim/writeGrants.ts`): an agent can publish a release without holding the owner's key, and the write evidence

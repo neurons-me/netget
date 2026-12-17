@@ -92,8 +92,8 @@ gateway-level routing failure.
 - **Non-browser clients** (no `text/html` in `Accept`): unchanged JSON
   response, e.g.
   ```json
-  { "host": "suis-macbook-air.local", "rootspace": "suis-macbook-air.local",
-    "hint": "...", "error": "no live monad for: suis-macbook-air.local" }
+  { "host": "my-laptop.local", "rootspace": "my-laptop.local",
+    "hint": "...", "error": "no live monad for: my-laptop.local" }
   ```
 - **Browser clients** (`Accept: text/html`): `assets/namespace-surface/no-monad.html`
   is rendered via `_G.render_no_monad(host, rootspace, hint, error)`

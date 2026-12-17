@@ -96,7 +96,7 @@ Live routing table; a Lua timer checks it every second. Changes take effect imme
 ```json
 {
   "domains": {
-    "suis-macbook-air.local": { "type": "static", "root": "/Users/suign/.get/html" },
+    "my-laptop.local": { "type": "static", "root": "~/.get/html" },
     "other-service.local": { "type": "proxy",  "target": "127.0.0.1:8161" }
   }
 }

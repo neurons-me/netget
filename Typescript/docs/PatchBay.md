@@ -201,7 +201,7 @@ Four things were being treated as one package; they are not, and none of them is
    Against today's running backend (the older checkout) the selector and the reads work; "Cambiar destino" and the
    per-door state need the backend routes of this branch (`/domains/status`, `/update-domain`), which are 404 there and
    show as "desconocido" / an error, not as invented state.
-2. **The main `nginx.conf` repair** -- already written to the file (backup in `~/.get/backups/nginx-main-conf-*`): only
+2. **The main `nginx.conf` repair** -- already written to the file (backup in `(kept outside the repo)`): only
    the data-dir and template paths that a test had replaced. The running master still holds what it loaded; it takes
    effect on the next reload (see "The configuration nginx has LOADED"). It is independent of 1 and 3.
 3. **Door connections** -- `conf.d/netget_app.conf`, two Lua handlers and one library, plus the main conf, with
@@ -243,5 +243,5 @@ memory: the worker's start time against the file's mtime, and which data directo
 data dir. A real nginx error log shows the effect on 2026-10-08 and 2026-10-11, and it happened again during a regression
 run on 2026-10-12: the main config then reads `domain-map.json`, the status-page templates and the html root from a temp
 dir, so plane B cannot route anything on that machine. The test now uses a sandbox layout and asserts the installed file is
-untouched; `~/.get/local/nginx-main-conf/repair.sh` renders the correct file for the machine (release templates, real data
+untouched; `(kept outside the repo)` renders the correct file for the machine (release templates, real data
 dir), refuses if anything else differs, backs up, verifies with `nginx -t` and does not reload.

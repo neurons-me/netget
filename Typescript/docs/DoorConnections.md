@@ -2,7 +2,7 @@
 
 **Status: built and tested (2026-10-12): the generator's blocks in a disposable OpenResty, and the real FullTrailer app + real server + a real monad in a browser, through both doors. Not activated on the real local nginx, not on the VM.**
 
-A *door* is a domain record: a host (`fulltrailer.suis-macbook-air.local`) or the `/apps/<name>/` mount of an app. Its
+A *door* is a domain record: a host (`fulltrailer.my-laptop.local`) or the `/apps/<name>/` mount of an app. Its
 main destination (`type`/`target`: `app:fulltrailer`, `127.0.0.1:5173`, a folder) answers everything the record does not
 carve out. A **connection** carves out one path prefix and sends it to a service of the app that is not a monad:
 
@@ -140,7 +140,7 @@ blocks yet. FullTrailer is not in that mode.
 
 ## To activate (nothing of this was done)
 
-`~/.get/local/door-connections/` holds three scripts. They install what **this** machine has plus this work, not the
+`(kept outside the repo)` holds three scripts. They install what **this** machine has plus this work, not the
 branch's other files: the installed `monad_proxy.lua` is older than the branch's (no `door_entry` block), so it is
 installed + the connection hook only (`patch`), and the conf is installed + the connection block before each
 `@mesh_gateway_error`. Preconditions are hashes: if anything installed changed since `prepare.sh`, `activate.sh` refuses.
@@ -162,7 +162,7 @@ there); `activate.sh` installs it with the rest and `rollback.sh` restores it.
 
 Then, with the netget of this branch (a global `netget` from an older checkout lacks the command):
 
-1. register the door if it is not in the store (`fulltrailer.suis-macbook-air.local`, type `server`, target `app:fulltrailer`);
+1. register the door if it is not in the store (`fulltrailer.my-laptop.local`, type `server`, target `app:fulltrailer`);
 2. `door-connections <domain> --add /api/fuel=127.0.0.1:4000 --add /api/upload=127.0.0.1:4000 --add /uploads=127.0.0.1:4000`;
 3. start FullTrailer's server: `npm ci` in `apps/FullTrailer/server` (lockfile exists), `PORT=4000`, and the Samsara token in
    `apps/FullTrailer/server/.env` (`SAMSARA_API_TOKEN=...`, gitignored; `.env.example` names it). The token is never read by
@@ -182,6 +182,6 @@ Rollback of step 2 alone (inert if the old Lua is back, because the old handlers
   (per-record writes, or the limit).
 * The app's server is not started or supervised by anything; netget routes to the address that was declared.
 * **A door needs a name nginx answers.** `http://fulltrailer.localhost/` (port 80 of the real gateway) matches no
-  `server_name` of the installed conf (`suis-macbook-air.local`, `<handle>.suis-macbook-air.local`, `localhost 127.0.0.1`),
+  `server_name` of the installed conf (`my-laptop.local`, `<handle>.my-laptop.local`, `localhost 127.0.0.1`),
   so it falls to the default block and shows the gateway's welcome page. A `.localhost` door needs its own `server_name`, and
   the monad needs to accept that Host (`MONAD_SELF_TAGS`) or the door to name the namespace it serves. Not built.

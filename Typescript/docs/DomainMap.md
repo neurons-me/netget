@@ -15,12 +15,12 @@ see [DomainStoreSplitBrain.md](./DomainStoreSplitBrain.md) for the gap and its c
   "version": 1,
   "generatedAt": "2026-05-08T00:00:00.000Z",
   "node": {
-    "hostname": "Suis-MacBook-Air.local"
+    "hostname": "my-laptop.local"
   },
   "domains": {
-    "suis-macbook-air.local": {
+    "my-laptop.local": {
       "type": "static",
-      "root": "/Users/suign/.get/html"
+      "root": "~/.get/html"
     },
     "frank.cleaker.me": {
       "type": "proxy",

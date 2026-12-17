@@ -20,7 +20,7 @@ NetGet is a reverse proxy and domain placement layer built on OpenResty (Nginx +
 
 ## The main server
 
-When `suis-macbook-air.local` (or any `hostname.local`) is hit on port 80, netget serves the node landing page from `~/.get/html/`. That page:
+When `my-laptop.local` (or any `hostname.local`) is hit on port 80, netget serves the node landing page from `~/.get/html/`. That page:
 
 - Identifies the node (hostname from `location.hostname`)
 - Shows node status (online)

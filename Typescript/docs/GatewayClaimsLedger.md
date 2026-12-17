@@ -46,10 +46,8 @@ model, and under this doc's OLD ledger model too) — the canonical branch
 on the monad is the real source of truth now, and survives a local cache
 wipe. See `gateway-setup-session.test.ts`'s case 7h.
 
-See session memory `project_mesh_announce_trust_hardening.md`'s "RESOLVED"
-section for the full design rationale (options A-E considered, why E+A was
-chosen over a local-file bridge or a daemon-held delegation key), and
-`claim/gatewayAuthority.ts`'s own header comment for the mechanism itself.
+See `claim/gatewayAuthority.ts`'s header comment (monad) for the mechanism and
+why E+A was chosen over a local-file bridge or a daemon-held delegation key.
 Everything below this point describes the OLD, now-replaced ledger model —
 kept for historical context, not as current guidance.
 
@@ -152,7 +150,7 @@ The JSON shape should remain flat:
 
 ```json
 {
-  "gatewayId": "suis-macbook-air.local",
+  "gatewayId": "my-laptop.local",
   "owner": "...",
   "admins": {},
   "grants": {},

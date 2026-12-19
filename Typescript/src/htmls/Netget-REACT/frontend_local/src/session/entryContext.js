@@ -48,7 +48,7 @@ export function resolveEntry({ host, boot, declared, pathname }) {
   }
   // Root mode (docs/MachineAndNamespace.md): the machine's own address. The page IS the gateway's own namespace -- the one
   // this machine declares it answers as, else `localhost` (netget's default for this door; editable on the QR.me) -- and
-  // shows its bare landing (the QR alone), with no app brand and no rail policy over it. An old /netget link is "/".
+  // is netget's site (App.jsx: Cleaker `site` + netget's brand and pages under /netget); arriving at "/" enters /netget.
   if (isMachineHost(host)) {
     const declaredNamespace = lower(declared && declared.namespace);
     const p = String(pathname || '').replace(/\/+$/, '');
@@ -60,7 +60,8 @@ export function resolveEntry({ host, boot, declared, pathname }) {
       // fall back to the IP literal and then to its built-in root). The person may still edit it on the QR.me.
       namespaceSource: 'declared',
       isMainServerDoor: false,
-      canonicalPath: p === '/netget' ? '/' : null,
+      // netget is this door's site: arriving at the machine's address ("/") enters its home, /netget
+      canonicalPath: p === '' ? '/netget' : null,
       semanticPath: '/',
       brand: null,
     };

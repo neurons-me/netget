@@ -70,12 +70,13 @@ for (const declared of [null, { namespace: 'localhost', mainServerName: null }])
     assert.equal(e.semanticPath, '/', `${host}: the page IS the gateway's namespace: its root`);
     assert.equal(e.brand, null, `${host}: no brand, so the bare landing (the QR alone) starts`);
     assert.equal('hideBarItems' in e, false, `${host}: no rail policy over the namespace's own landing`);
-    assert.equal(e.canonicalPath, null);
+    assert.equal(e.canonicalPath, '/netget', `${host}: arriving at the machine's address enters netget's site (/netget)`);
   }
   const named = resolveEntry({ host: '127.0.0.1', boot: null, declared: { namespace: 'Cleaker.me', mainServerName: 'netget.site' }, pathname: '/netget' });
   assert.equal(named.namespace, 'cleaker.me', 'root mode works in the namespace this machine declares');
   assert.equal(named.namespaceSource, 'declared');
-  assert.equal(named.canonicalPath, '/', '/netget on root mode is "/"');
+  assert.equal(named.canonicalPath, null, '/netget on root mode is netget\'s own home: left where it is');
+  assert.equal(resolveEntry({ host: '127.0.0.1', boot: null, declared: null, pathname: '/netget/namespaces' }).canonicalPath, null, 'a deep link stays');
   const bare = resolveEntry({ host: '127.0.0.1', boot: null, declared: null, pathname: '/' });
   assert.equal(bare.namespaceSource, 'declared', "no declaration: netget's default (localhost) is this door's namespace, editable on the QR.me");
   assert.equal(bare.namespace, 'localhost', 'no declaration: the machine door defaults to localhost (never the IP literal)');
@@ -111,8 +112,12 @@ assert.ok(!/<Namespace\b/.test(app), 'the shell is <Cleaker>, not a second landi
 assert.ok(!/ROLE\s*===\s*['"](cleaker|gateway)['"]/.test(app), 'no branch between a "cleaker" app and a "gateway" app');
 assert.ok(/resolveEntry\(/.test(app), 'the one entry is resolved, then mounted');
 for (const gone of ['NETGET_DOCUMENT', 'NETGET_PAGES', 'offerDocument', 'offerGatewayDocument(', 'GATEWAY_RESOLVERS', 'DoorRouter', 'lazyPage', 'brand=', 'site=', 'document=', 'pages=']) {
-  assert.ok(!app.includes(gone), `App.jsx: no ${gone} (the panel is gone; the shell is the namespace alone)`);
+  assert.ok(!app.includes(gone), `App.jsx: no ${gone} (the old panel is gone)`);
 }
+// 2026-12-18: netget is the SITE of the machine's own door only (Cleaker `site` + its brand + read-only pages), the
+// composition of Storybook "Namespace -> 4 · A gateway door". Every other door keeps the namespace alone.
+assert.ok(/entry\.rootMode\s*\?\s*\{\s*site:\s*true,\s*brand:\s*NETGET_BRAND,\s*document:\s*NETGET_SITE_DOCUMENT,\s*pages:\s*NETGET_SITE_PAGES\s*\}\s*:\s*\{\}/.test(app),
+  'netget\'s site is spread on the shell only when entry.rootMode');
 for (const page of ['Home', 'Logs', 'Domains', 'Monad', 'Machine', 'Terms', 'Privacy']) {
   assert.ok(!new RegExp(`pages/${page}`).test(app), `${page}: not part of the app`);
 }

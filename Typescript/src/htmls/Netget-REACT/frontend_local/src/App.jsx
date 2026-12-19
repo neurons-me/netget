@@ -8,6 +8,7 @@ import { atPanelPointer } from './session/offerGatewayDocument.js';
 import GatewayPointer from './session/GatewayPointer.jsx';
 import { useLocalClaim } from './session/useLocalClaim.js';
 import LocalRootPanel from './session/LocalRootPanel.jsx';
+import { NETGET_BRAND, NETGET_SITE_DOCUMENT, NETGET_SITE_PAGES } from './session/netgetSite.jsx';
 
 // ONE entry for every door: the this.gui shell (Cleaker) in namespace mode, and nothing else -- no app document, no
 // pages, no brand. The first encounter is the namespace's own landing (Storybook "Getting Started/Namespace ->
@@ -101,6 +102,8 @@ function EntryApp() {
           resolveSeedFromCredentials={resolveNetgetSeedFromCredentials}
           hideBarItems={entry.hideBarItems}
           semanticPath={entry.semanticPath}
+          // the machine's own door: netget is the site over the gateway's namespace (its brand and pages, /netget)
+          {...(entry.rootMode ? { site: true, brand: NETGET_BRAND, document: NETGET_SITE_DOCUMENT, pages: NETGET_SITE_PAGES } : {})}
           {...(local.enabled ? { identityConnect: local.identityConnect, onNamespaceChange: local.onNamespaceChange, standing: local.standing } : {})}
         />
         {local.enabled && local.owner && (

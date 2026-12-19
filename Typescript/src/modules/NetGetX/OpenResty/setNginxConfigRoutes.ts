@@ -1394,6 +1394,19 @@ ${proxyHeaders}
 ${proxyHeaders}
     }
 
+    # This installation's own monads (connectLocalRuntimes.ts): the same agent-signed read, then owner or the
+    # gateway:control:runtimes-read grant. Read-only; verified by the backend, never by nginx.
+    location = /connect/local-runtimes {
+        if ($request_method = OPTIONS) {
+            add_header 'Access-Control-Allow-Origin' $netget_cors_origin always;
+            add_header 'Access-Control-Allow-Methods' 'GET, OPTIONS' always;
+            add_header 'Access-Control-Allow-Headers' 'Content-Type, X-Me-Proof' always;
+            return 204;
+        }
+        proxy_pass ${gatewayUpstream}/connect/local-runtimes;
+${proxyHeaders}
+    }
+
     # CleakerNetgetAdminSignView's own admin re-authentication (adminSession.ts)
     # -- fetched genuinely cross-origin (Cleaker's own origin calling netget's),
     # unlike /setup/* above, so the CORS headers here are load-bearing, not

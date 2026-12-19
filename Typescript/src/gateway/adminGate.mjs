@@ -63,6 +63,9 @@ export const OWN_AUTH_ROUTES = [
   /^GET \/logs$/,
   // The identity agent's signed standing: verifies its own me-proof/2 (connectCheckAuth.ts) and only reads.
   /^GET \/connect\/check-auth$/,
+  // This installation's own monads: the same me-proof/2, then owner or gateway:control:runtimes-read
+  // (connectLocalRuntimes.ts). Behind an admin session the agent's signed read never reached its verifier (2026-12-18).
+  /^GET \/connect\/local-runtimes$/,
   // The install screen of a fresh machine: each of these checks its own caller (openRestyInstall.js requireAuth).
   /^(GET|POST) \/openresty\/install/,
 ];

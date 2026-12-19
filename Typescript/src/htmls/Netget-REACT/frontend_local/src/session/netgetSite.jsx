@@ -6,9 +6,11 @@
 //   GET /main-server-namespace  -> { namespace, mainServerName }
 //   GET /apps-tree              -> { root, apps[], notServed[] }
 //   GET /domains                -> { domains[] }
+// (read and classified by machineRead.js: provenance kept, unknown never shown as empty)
 // Nothing here writes: mounting, pointing, changing and disconnecting stay where they were (the owner's LocalRootPanel).
 import { useEffect, useState } from 'react';
 import { NetgetMachineView } from 'this.gui/react';
+import { readMachine, machineFromReads } from './machineRead.js';
 
 export const NETGET_BRAND = { label: 'Netget', icon: 'cable' };
 
@@ -21,29 +23,8 @@ export const NETGET_SITE_DOCUMENT = {
   } } } },
 };
 
-const getJson = (path, signal) => fetch(path, { cache: 'no-store', credentials: 'same-origin', signal, headers: { accept: 'application/json' } })
-  .then((res) => (res.ok ? res.json() : null))
-  .catch(() => null);
-
-const list = (v) => (Array.isArray(v) ? v : []);
-
-/** What netget answers, shaped for NetgetMachineView. Exported for tests. */
-export function machineFromAnswers({ declared, appsTree, domains, address }) {
-  const root = String((appsTree && appsTree.root) || (declared && declared.namespace) || '').trim().toLowerCase();
-  const mainServer = (declared && declared.mainServerName) || null;
-  const namespaces = root ? [{ name: root, source: 'installation', monad: 'netget', live: Boolean(appsTree && appsTree.success !== false) }] : [];
-  const domainRows = list(domains && domains.domains).map((d) => (typeof d === 'string' ? { domain: d } : {
-    domain: String(d.domain || d.name || ''),
-    type: d.type,
-    subdomain: d.subdomain,
-    target: d.target,
-    tlsConfigured: typeof d.tlsConfigured === 'boolean' ? d.tlsConfigured : undefined,
-  })).filter((d) => d.domain);
-  const branches = root ? {
-    [root]: { apps: list(appsTree && appsTree.apps), notServed: list(appsTree && appsTree.notServed), domains: domainRows },
-  } : {};
-  return { mainServer, address, namespaces, branches };
-}
+// The reading itself (sources, validation, what each answer establishes) is machineRead.js: no React, reusable by the
+// .me projection of the machine later. This file only draws it.
 
 export function NetgetHome() {
   return (
@@ -63,22 +44,23 @@ export function NetgetNamespaces() {
   useEffect(() => {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 6000);
-    Promise.all([
-      getJson('/main-server-namespace', controller.signal),
-      getJson('/apps-tree', controller.signal),
-      getJson('/domains', controller.signal),
-    ]).then(([declared, appsTree, domains]) => {
+    let live = true;
+    readMachine({ signal: controller.signal }).then((reads) => {
       clearTimeout(timer);
-      setMachine(machineFromAnswers({ declared, appsTree, domains, address: typeof window !== 'undefined' ? window.location.host : '' }));
+      if (live) setMachine(machineFromReads(reads));
     });
-    return () => { clearTimeout(timer); controller.abort(); };
+    return () => { live = false; clearTimeout(timer); controller.abort(); };
   }, []);
   if (!machine) return <div style={{ padding: 24, opacity: 0.6 }} data-netget-loading="">Reading this gateway…</div>;
   return (
     <NetgetMachineView
       mainServer={machine.mainServer}
-      address={machine.address}
+      mainServerUnknown={machine.mainServerUnknown}
+      address={typeof window !== 'undefined' ? window.location.host : ''}
       namespaces={machine.namespaces}
+      namespacesUnknown={machine.namespacesUnknown}
+      coverage={machine.coverage}
+      sources={machine.sources}
       branchOf={(ns) => machine.branches[ns]}
     />
   );

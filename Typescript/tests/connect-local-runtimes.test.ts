@@ -164,5 +164,50 @@ const ask = (h: string | null, over: Record<string, unknown> = {}) => L.answerLo
   }
 }
 
+// 7. through the REAL gate (mountGatewayRouters: the standalone backend and the monad-mounted gateway both use it), with
+// a signed proof, over HTTP. Before 2026-12-18 the gate filed this route as 'trusted' and answered every agent-signed
+// read with ADMIN_SESSION_REQUIRED: it never reached its verifier. Every answer is JSON, never a page.
+{
+  const express = (await import('express')).default;
+  const { getNetgetDataDir } = await import('../src/utils/netgetPaths.js');
+  const { mountGatewayRouters } = await import('../src/gateway/monadModule.mjs');
+  const { classifyRoute } = await import('../src/gateway/adminGate.mjs');
+  assert.equal(classifyRoute('GET', L.CONNECT_LOCAL_RUNTIMES_PATH), 'own', 'the route verifies its own proof');
+  assert.equal(classifyRoute('POST', L.CONNECT_LOCAL_RUNTIMES_PATH), 'trusted', 'only the GET');
+  // what the mounted route reads: the claims cache and the registry, both disposable
+  const runtimeDir = path.join(getNetgetDataDir(), 'runtime');
+  assert.ok(runtimeDir.startsWith(TMP), 'the claims cache is under the disposable home');
+  fs.mkdirSync(runtimeDir, { recursive: true });
+  fs.writeFileSync(path.join(runtimeDir, 'gateway-claims.json'), JSON.stringify(claims));
+  process.env.MONADS_HOME = HOME;
+  const router = (await import('../src/htmls/Netget-REACT/backend/routes/connect.js')).default;
+  const app = express();
+  mountGatewayRouters(app, [router], { resolveSession: async () => null, isOwner: () => false });
+  const server = await new Promise<any>((resolve) => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
+  try {
+    const port = server.address().port;
+    const door = `http://127.0.0.1:${port}`;
+    const live = (h: string) => read(h, { issuedAt: Date.now(), expiresAt: Date.now() + 60_000, origin: door, audience: door });
+    const get = async (proof: string | null) => {
+      const res = await fetch(door + L.CONNECT_LOCAL_RUNTIMES_PATH, { headers: proof ? { 'x-me-proof': proof } : {} });
+      assert.match(String(res.headers.get('content-type')), /application\/json/, 'JSON, never a page');
+      return { status: res.status, body: await res.json() as any };
+    };
+    const none = await get(null);
+    assert.deepEqual([none.status, none.body.error], [401, 'ME_PROOF_REQUIRED'], 'no proof: the verifier answers, not the admin gate');
+    const ana = await get(header(live(ANA), ANA));
+    assert.deepEqual([ana.status, ana.body.error], [403, 'NOT_INSTALLATION_AUTHORITY'], 'a valid identity without the authority: 403');
+    const owner = await get(header(live(OWNER), OWNER));
+    assert.equal(owner.status, 200, 'the owner: 200 through the gate');
+    assert.equal(owner.body.gatewayId, 'gw-local');
+    assert.ok(owner.body.localRuntimes.some((r: any) => r.name === 'main'), 'the real registry');
+    const granted = await get(header(live(GRANTED), GRANTED));
+    assert.equal(granted.status, 200, 'the runtimes-read grant: 200 through the gate');
+  } finally {
+    await new Promise((r) => server.close(r));
+    delete process.env.MONADS_HOME;
+  }
+}
+
 fs.rmSync(TMP, { recursive: true, force: true });
 console.log('connect-local-runtimes: ok');

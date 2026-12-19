@@ -185,6 +185,9 @@ export default defineConfig(({ command }) => {
       '/delete-domain':    BACKEND,
       '/provision-cert':   BACKEND,
       '/check-auth':       BACKEND,
+      // the identity agent's signed reads (me-proof/2): /connect/check-auth, /connect/local-runtimes. Without this the
+      // dev server answered them with index.html (200), which is never data.
+      '/connect/':         BACKEND,
       // signedRequest.ts's fetchGatewayHostname(): the hostname a signed request is bound to. Without it here the dev
       // server answered with index.html, and no session was ever recognized as the gateway's owner or an admin.
       '/me/gateway':       BACKEND,
